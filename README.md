@@ -21,6 +21,7 @@ The selected Supabase project has the `home_beacon_projects` and `home_beacon_an
 - Create announcements for all houses or selected houses and choose Banner or Notice presentation.
 - Persist workspace data in Supabase and refresh it across sessions; dashboard changes subscribe to Supabase Realtime.
 - Copy a framework-agnostic script snippet for a connected web house. The client polls the narrow public announcement feed and displays dismissible notices.
+- Run `npm test` to verify the public client sends publishable keys only via the `apikey` header.
 - Search/filter houses; responsive desktop and mobile navigation.
 - Optional sample preview using browser local storage. Sample records are not copied into the real workspace.
 
