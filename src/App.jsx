@@ -3,9 +3,11 @@ import {
   Activity, ArrowDownRight, ArrowRight, ArrowUpRight, Bell, Check, CheckCheck,
   ChevronDown, CircleHelp, Clock3, Command, ExternalLink, Github, Globe2, House,
   LayoutGrid, Link2, ListFilter, LoaderCircle, LogOut, Megaphone, Menu, MoreHorizontal, Plus, Radio,
-  Search, Send, Settings2, ShieldCheck, Smartphone, Sparkles, X, Zap,
+  Search, Send, Settings2, ShieldCheck, Smartphone, Sparkles, X, Zap, CalendarDays, Map, List, MessageSquare, Pause, Play, Undo2, Pencil,
 } from 'lucide-react';
 import { supabase, supabaseConfigured, supabasePublishableKey, supabaseUrl, toBroadcast, toHouse } from './lib/supabase.js';
+import { houseHref, normalizeHouseUrl } from './lib/house-url.js';
+import { getAnnouncementStatus } from './lib/announcement-status.js';
 
 const SEED_HOUSES = [
   { id: 'h1', name: 'Pocket Pantry', description: 'A little home for your recipes.', url: 'pocket-pantry.vercel.app', type: 'Web app', icon: '🥑', color: 'mint', tags: ['Food', 'Personal'], status: 'live', checked: '2 min ago', repo: 'pocket-pantry' },
@@ -20,8 +22,16 @@ const SEED_BROADCASTS = [
 const NAV = [
   { id: 'overview', label: 'Overview', icon: LayoutGrid },
   { id: 'houses', label: 'Your houses', icon: House, countKey: 'houses' },
-  { id: 'broadcasts', label: 'Broadcasts', icon: Megaphone, countKey: 'broadcasts' },
+  { id: 'broadcasts', label: 'Signal Center', icon: Megaphone, countKey: 'broadcasts' },
+  { id: 'feedback', label: 'Feedback inbox', icon: MessageSquare },
+  { id: 'activity', label: 'Activity feed', icon: Activity },
 ];
+
+function toLocalDateTime(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
 
 function load(key, fallback) {
   try { const value = localStorage.getItem(key); return value ? JSON.parse(value) : fallback; }
@@ -61,8 +71,18 @@ function App() {
   const [toast, setToast] = useState('');
   const [filters, setFilters] = useState('All houses');
   const [form, setForm] = useState({ title: '', message: '', audience: 'all', kind: 'Banner' });
-  const [houseForm, setHouseForm] = useState({ name: '', url: '', type: 'Web app', description: '' });
+  const [houseForm, setHouseForm] = useState({ name: '', url: '', type: 'Web app', description: '', repo: '' });
   const [broadcastSelected, setBroadcastSelected] = useState({});
+  const [theme, setTheme] = useState(() => localStorage.getItem('beacon-theme') || 'sunlit');
+  const [houseLayout, setHouseLayout] = useState(() => localStorage.getItem('beacon-layout') || 'map');
+  const [feedback, setFeedback] = useState([]);
+  const [feedbackLoading, setFeedbackLoading] = useState(false);
+  const [activityItems, setActivityItems] = useState([]);
+  const [integrationForm, setIntegrationForm] = useState({ repo: '' });
+  const [editingBroadcastId, setEditingBroadcastId] = useState(null);
+  const [announcementState, setAnnouncementState] = useState('active');
+  const [announcementStarts, setAnnouncementStarts] = useState('');
+  const [announcementEnds, setAnnouncementEnds] = useState('');
 
   useEffect(() => {
     if (!supabaseConfigured) { setAuthLoading(false); return undefined; }
@@ -115,6 +135,11 @@ function App() {
   }, [isDemo, session?.user?.id]);
 
   useEffect(() => {
+    if (activeTab === 'feedback' && !isDemo) loadFeedback();
+    if (activeTab === 'activity') loadGithubActivity();
+  }, [activeTab, isDemo, houses.length]);
+
+  useEffect(() => {
     if (!toast) return undefined;
     const timer = setTimeout(() => setToast(''), 3200);
     return () => clearTimeout(timer);
@@ -127,8 +152,20 @@ function App() {
   }), [houses, search, filters]);
 
   const openBroadcast = () => {
+    setEditingBroadcastId(null);
     setForm({ title: '', message: '', audience: 'all', kind: 'Banner' });
+    setAnnouncementState('active'); setAnnouncementStarts(''); setAnnouncementEnds('');
     setBroadcastSelected({});
+    setShowBroadcast(true);
+  };
+
+  const editBroadcast = (item) => {
+    setEditingBroadcastId(item.id);
+    setForm({ title: item.title, message: item.message, audience: item.all_houses ? 'all' : 'selected', kind: item.kind });
+    setAnnouncementState(item.state || 'draft');
+    setAnnouncementStarts(toLocalDateTime(item.starts_at));
+    setAnnouncementEnds(toLocalDateTime(item.ends_at));
+    setBroadcastSelected(Object.fromEntries((item.project_ids || []).map((id) => [id, true])));
     setShowBroadcast(true);
   };
 
@@ -143,37 +180,48 @@ function App() {
   };
   const openHouseIntegration = (house) => {
     if (isDemo) { setToast('Sign in and add this project to your shared workspace before connecting it.'); return; }
-    if (house.type === 'Android app') { setToast('Android needs its own native client; the web snippet is not for APKs.'); return; }
+    if (house.type === 'Android app') { setToast('Android needs its own native client; the web snippet is for browser-based sites only.'); return; }
+    setIntegrationForm({ repo: house.repo || '' });
     setIntegrationHouse(house);
   };
 
   const publishBroadcast = async (event) => {
     event.preventDefault();
     if (!form.message.trim()) return;
+    const startsAt = announcementStarts ? new Date(announcementStarts) : new Date();
+    const endsAt = announcementEnds ? new Date(announcementEnds) : null;
+    if (announcementState === 'scheduled' && (!announcementStarts || startsAt <= new Date())) { setToast('Choose a future start time for a scheduled signal.'); return; }
+    if (endsAt && endsAt <= startsAt) { setToast('The end time must be after the start time.'); return; }
     const projectIds = Object.entries(broadcastSelected).filter(([, selected]) => selected).map(([id]) => id);
     const targetHouses = form.audience === 'all' ? houses.length : projectIds.length;
     if (form.audience === 'selected' && targetHouses === 0) { setToast('Choose at least one house first.'); return; }
     const audience = form.audience === 'all' ? 'All houses' : `${targetHouses} selected ${targetHouses === 1 ? 'house' : 'houses'}`;
+    const payload = {
+      title: form.title.trim() || 'A note from Home', message: form.message.trim(), kind: form.kind,
+      all_houses: form.audience === 'all', project_ids: form.audience === 'all' ? [] : projectIds,
+      state: announcementState, is_active: announcementState !== 'draft',
+      starts_at: startsAt.toISOString(), ends_at: endsAt?.toISOString() || null,
+    };
+    const status = getAnnouncementStatus({ state: announcementState, is_active: announcementState !== 'draft' && announcementState !== 'paused', starts_at: startsAt.toISOString(), ends_at: endsAt?.toISOString() || null });
     if (isDemo) {
-      const next = [{
-        id: crypto.randomUUID(), title: form.title.trim() || 'A note from Home', message: form.message.trim(), audience,
-        kind: form.kind, time: 'Just now', status: 'Live', color: 'blue',
-      }, ...broadcasts];
-      setBroadcasts(next);
+      if (editingBroadcastId) {
+        setBroadcasts((items) => items.map((item) => item.id === editingBroadcastId ? { ...item, ...payload, audience, status, time: item.time } : item));
+      } else {
+        setBroadcasts((items) => [{ id: crypto.randomUUID(), ...payload, audience, time: 'Just now', status, color: 'blue' }, ...items]);
+      }
       setToast(`Saved only in this browser for ${audience.toLowerCase()}.`);
+    } else if (editingBroadcastId) {
+      const { data, error } = await supabase.from('home_beacon_announcements').update(payload).eq('id', editingBroadcastId).select().single();
+      if (error) { setToast(`Could not update announcement: ${error.message}`); return; }
+      setBroadcasts((items) => items.map((item) => item.id === editingBroadcastId ? toBroadcast(data) : item));
+      setToast(announcementState === 'draft' ? 'Draft updated.' : status === 'Scheduled' ? 'Announcement scheduled.' : 'Announcement published.');
     } else {
-      const { data, error } = await supabase.from('home_beacon_announcements').insert({
-        owner_id: session.user.id,
-        title: form.title.trim() || 'A note from Home',
-        message: form.message.trim(),
-        kind: form.kind,
-        all_houses: form.audience === 'all',
-        project_ids: form.audience === 'all' ? [] : projectIds,
-      }).select().single();
+      const { data, error } = await supabase.from('home_beacon_announcements').insert({ ...payload, owner_id: session.user.id }).select().single();
       if (error) { setToast(`Could not save announcement: ${error.message}`); return; }
-      setBroadcasts((current) => [toBroadcast(data), ...current.filter((item) => item.id !== data.id)]);
-      setToast('Announcement saved to your shared Home Beacon workspace.');
+      setBroadcasts((items) => [toBroadcast(data), ...items.filter((item) => item.id !== data.id)]);
+      setToast(announcementState === 'draft' ? 'Draft saved.' : status === 'Scheduled' ? 'Announcement scheduled.' : 'Announcement published.');
     }
+    setEditingBroadcastId(null);
     setShowBroadcast(false);
     setActiveTab('broadcasts');
   };
@@ -181,16 +229,19 @@ function App() {
   const addHouse = async (event) => {
     event.preventDefault();
     if (!houseForm.name.trim() || !houseForm.url.trim()) return;
-    const rawUrl = houseForm.url.trim().replace(/^https?:\/\//, '').replace(/\/$/, '');
+    const rawUrl = normalizeHouseUrl(houseForm.url);
+    if (!rawUrl) { setToast('Enter a valid public website URL, such as my-app.onrender.com.'); return; }
     const project = {
       name: houseForm.name.trim(), description: houseForm.description.trim() || 'A new house in your neighborhood.',
       url: rawUrl, project_type: houseForm.type, icon: houseForm.type === 'Android app' ? '📱' : '⌂',
       color: ['mint', 'peach', 'yellow', 'lilac'][houses.length % 4],
       tags: [houseForm.type === 'Android app' ? 'Android' : 'Web'],
+      github_repo: houseForm.repo.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/, ''),
+      discoverable: false, feedback_enabled: false, maintenance_mode: false,
     };
     let next;
     if (isDemo) {
-      next = { ...project, id: crypto.randomUUID(), type: project.project_type, status: 'unknown', checked: 'Not checked yet', repo: '' };
+      next = { ...project, id: crypto.randomUUID(), type: project.project_type, status: 'unknown', checked: 'Not checked yet', repo: project.github_repo };
       setHouses((current) => [next, ...current]);
     } else {
       const { data, error } = await supabase.from('home_beacon_projects').insert({ ...project, owner_id: session.user.id }).select().single();
@@ -198,10 +249,124 @@ function App() {
       next = toHouse(data);
       setHouses((current) => [next, ...current.filter((item) => item.id !== next.id)]);
     }
-    setHouseForm({ name: '', url: '', type: 'Web app', description: '' });
+    setHouseForm({ name: '', url: '', type: 'Web app', description: '', repo: '' });
     setShowAddHouse(false);
     setActiveTab('houses');
     setToast(isDemo ? `${next.name} was added to this browser preview.` : `${next.name} is now in your shared neighborhood.`);
+  };
+
+  const updateHouse = async (house, updates) => {
+    const updated = { ...house, ...updates, ...(updates.github_repo !== undefined ? { repo: updates.github_repo } : {}) };
+    if (!isDemo) {
+      const allowed = ['discoverable','feedback_enabled','maintenance_mode','maintenance_message','maintenance_until','github_repo'];
+      const dbUpdates = Object.fromEntries(Object.entries(updates).filter(([key]) => allowed.includes(key)));
+      const { error } = await supabase.from('home_beacon_projects').update(dbUpdates).eq('id', house.id);
+      if (error) { setToast(`Could not update ${house.name}: ${error.message}`); return false; }
+    }
+    setHouses((current) => current.map((item) => item.id === house.id ? updated : item));
+    return true;
+  };
+
+  const setMaintenance = async (house, enabled) => {
+    let updates;
+    if (enabled) {
+      const message = window.prompt('Maintenance message shown to visitors:', house.maintenanceMessage || 'We’ll be back shortly.');
+      if (message === null) return;
+      const untilText = window.prompt('Auto-expire in hours (1–168). Leave blank for no automatic expiry:', '2');
+      if (untilText === null) return;
+      const hours = untilText.trim() ? Number(untilText) : null;
+      if (hours !== null && (!Number.isFinite(hours) || hours < 1 || hours > 168)) { setToast('Choose an expiry between 1 and 168 hours, or leave it blank.'); return; }
+      updates = { maintenance_mode: true, maintenance_message: message.trim() || 'We’ll be back shortly.', maintenance_until: hours ? new Date(Date.now() + hours * 3600000).toISOString() : null };
+    } else updates = { maintenance_mode: false, maintenance_until: null };
+    const saved = await updateHouse(house, { maintenance: enabled, maintenanceMessage: updates.maintenance_message || house.maintenanceMessage, maintenanceUntil: updates.maintenance_until || '', ...updates });
+    if (!saved) return;
+    setToast(enabled ? `Maintenance enabled for ${house.name}. Undo is available on its card.` : `Maintenance ended for ${house.name}.`);
+  };
+
+  const toggleDiscoverability = async () => {
+    const enabled = !houses.every((house) => house.discoverable);
+    for (const house of houses) await updateHouse(house, { discoverable: enabled });
+    setToast(enabled ? 'Houses opted into their shared neighborhood directory.' : 'Neighborhood directory visibility turned off.');
+  };
+  const toggleFeedback = async () => {
+    const enabled = !houses.every((house) => house.feedbackEnabled);
+    for (const house of houses) await updateHouse(house, { feedback_enabled: enabled, feedbackEnabled: enabled });
+    setToast(enabled ? 'Feedback is enabled for your houses.' : 'Feedback is disabled for your houses.');
+  };
+  const loadFeedback = async () => {
+    if (isDemo) { setToast('Feedback inbox requires a signed-in shared workspace.'); return; }
+    setFeedbackLoading(true);
+    const { data, error } = await supabase.from('home_beacon_feedback').select('*').order('created_at', { ascending: false });
+    if (error) setToast(`Could not load feedback: ${error.message}`);
+    else setFeedback(data || []);
+    setFeedbackLoading(false);
+  };
+  const updateFeedback = async (id, status) => {
+    const { error } = await supabase.from('home_beacon_feedback').update({ status, updated_at: new Date().toISOString() }).eq('id', id);
+    if (error) { setToast(`Could not update feedback: ${error.message}`); return; }
+    setFeedback((items) => items.map((item) => item.id === id ? { ...item, status } : item));
+  };
+  const setBroadcastStatus = async (item, state) => {
+    const patch = { state, is_active: state === 'active' || state === 'scheduled', updated_at: new Date().toISOString() };
+    const startsAt = item.starts_at ? item.starts_at : new Date().toISOString();
+    const status = getAnnouncementStatus({ ...item, ...patch, starts_at: startsAt });
+    if (isDemo) setBroadcasts((items) => items.map((row) => row.id === item.id ? { ...row, ...patch, status } : row));
+    else {
+      const { error } = await supabase.from('home_beacon_announcements').update(patch).eq('id', item.id);
+      if (error) { setToast(`Could not update announcement: ${error.message}`); return; }
+      setBroadcasts((items) => items.map((row) => row.id === item.id ? { ...row, ...patch, status } : row));
+    }
+    setToast(state === 'paused' ? 'Announcement paused.' : state === 'withdrawn' ? 'Announcement withdrawn.' : 'Announcement resumed.');
+  };
+  const saveIntegrationSettings = async () => {
+    if (!integrationHouse) return;
+    const repo = integrationForm.repo.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/, '').replace(/\/$/, '');
+    const saved = await updateHouse(integrationHouse, { github_repo: repo });
+    if (!saved) return;
+    setIntegrationHouse(null);
+    setToast('Project connections saved.');
+  };
+
+  const loadGithubActivity = async () => {
+    const repos = houses.map((house) => ({ house, repo: house.repo?.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/, '').replace(/\/$/, '') })).filter(({ repo }) => /^[\w.-]+\/[\w.-]+$/.test(repo));
+    if (!repos.length) { setActivityItems([]); setToast('Add a public GitHub repository to a house to load commit and deployment activity.'); return; }
+    const results = await Promise.all(repos.slice(0, 4).map(async ({ house, repo }) => {
+      try {
+        const [commitResponse, deploymentResponse] = await Promise.all([
+          fetch(`https://api.github.com/repos/${repo}/commits?per_page=5`, { headers: { Accept: 'application/vnd.github+json' } }),
+          fetch(`https://api.github.com/repos/${repo}/deployments?per_page=3`, { headers: { Accept: 'application/vnd.github+json' } }),
+        ]);
+        if ((commitResponse.status === 403 && commitResponse.headers.get('x-ratelimit-remaining') === '0') || (deploymentResponse.status === 403 && deploymentResponse.headers.get('x-ratelimit-remaining') === '0')) setToast('GitHub’s public API rate limit was reached. Try refreshing later.');
+        const commits = commitResponse.ok ? await commitResponse.json() : [];
+        const deployments = deploymentResponse.ok ? await deploymentResponse.json() : [];
+        const commitItems = commits.map((commit) => ({
+          id: `${house.id}:${commit.sha}`, source: 'GitHub', title: `${house.name} · ${commit.commit.message.split('\n')[0]}`,
+          description: `${commit.commit.author?.name || commit.author?.login || 'A contributor'} · ${commit.sha.slice(0, 7)}`,
+          time: new Date(commit.commit.author?.date || commit.commit.committer?.date).toLocaleString(),
+          sortAt: commit.commit.author?.date || commit.commit.committer?.date, url: commit.html_url,
+        }));
+        const deploymentItems = await Promise.all(deployments.slice(0, 3).map(async (deployment) => {
+          let status = null;
+          if (Number.isInteger(deployment.id)) {
+            try {
+              const statusResponse = await fetch(`https://api.github.com/repos/${repo}/deployments/${deployment.id}/statuses?per_page=1`, { headers: { Accept: 'application/vnd.github+json' } });
+              if (statusResponse.ok) status = (await statusResponse.json())[0] || null;
+            } catch { /* deployment record is still useful without a status */ }
+          }
+          const deploymentUrl = [status?.environment_url, status?.target_url].find((url) => typeof url === 'string' && /^https?:\/\//i.test(url));
+          return {
+            id: `${house.id}:deployment:${deployment.id}`, source: 'Deployment',
+            title: `${house.name} · ${status?.state || 'Deployment created'}`,
+            description: [deployment.environment, deployment.ref, status?.description].filter(Boolean).join(' · '),
+            time: new Date(status?.created_at || deployment.created_at).toLocaleString(),
+            sortAt: status?.created_at || deployment.created_at,
+            url: deploymentUrl || `https://github.com/${repo}/deployments`,
+          };
+        }));
+        return [...commitItems, ...deploymentItems];
+      } catch { return []; }
+    }));
+    setActivityItems(results.flat().sort((a, b) => new Date(b.sortAt) - new Date(a.sortAt)));
   };
 
   const signInWithGitHub = async () => {
@@ -230,7 +395,7 @@ function App() {
   if (supabaseConfigured && authLoading && !isPreview) return <div className="auth-loading"><LoaderCircle size={26} /><span>Opening your Home Beacon…</span></div>;
   if (supabaseConfigured && !session && !isPreview) return <div className="auth-page"><div className="auth-brand"><span className="brand-symbol"><Radio size={22} /></span><span className="brand-copy"><strong>home beacon</strong><small>YOUR PROJECT HOME</small></span></div><section className="auth-card"><div className="auth-illustration"><div className="auth-orbit orbit-one" /><div className="auth-orbit orbit-two" /><span className="auth-house">⌂</span><span className="auth-star star-one">✳</span><span className="auth-star star-two">✦</span></div><div className="eyebrow">WELCOME BACK, HOME KEEPER</div><h1>Your projects,<br />all under one roof.</h1><p>Sign in to manage your houses and send announcements from one calm place.</p>{authError && <div className="auth-error">{authError}</div>}<button className="button button-primary auth-signin" onClick={signInWithGitHub}><Github size={17} /> Continue with GitHub</button><div className="auth-security"><ShieldCheck size={14} /> Your workspace is private to your account.</div><button className="auth-preview-link" onClick={enterPreview}>Just exploring? Open the sample preview</button></section><div className="auth-bottom">A home for the things you make <span>·</span> Home Beacon</div></div>;
 
-  return <div className="app-shell">
+  return <div className={`app-shell theme-${theme}`}>
     <aside className={`sidebar ${mobileNav ? 'sidebar-open' : ''}`}>
       <button className="brand" onClick={() => { setActiveTab('overview'); setMobileNav(false); }}>
         <span className="brand-symbol"><Radio size={22} strokeWidth={2.2} /></span>
@@ -258,7 +423,7 @@ function App() {
     <main className="main-content">
       <header className="topbar">
         <button className="icon-button mobile-menu" onClick={() => setMobileNav(true)} aria-label="Open menu"><Menu size={20} /></button>
-        <div className="breadcrumb"><span>Workspace</span><span className="crumb-slash">/</span><strong>{activeTab === 'overview' ? 'Overview' : activeTab === 'houses' ? 'Your houses' : activeTab === 'broadcasts' ? 'Broadcasts' : 'Settings'}</strong></div>
+        <div className="breadcrumb"><span>Workspace</span><span className="crumb-slash">/</span><strong>{activeTab === 'overview' ? 'Overview' : activeTab === 'houses' ? 'Your houses' : activeTab === 'broadcasts' ? 'Signal Center' : activeTab === 'feedback' ? 'Feedback inbox' : activeTab === 'activity' ? 'Activity feed' : 'Settings'}</strong></div>
         <div className="topbar-right">
           <span className={`preview-chip ${isDemo ? '' : 'connected'}`}><span />{isDemo ? 'LOCAL PREVIEW' : 'SYNCED'}</span>{isDemo && supabaseConfigured && <button className="button button-secondary sign-in-small" onClick={() => setIsPreview(false)}>Sign in to sync</button>}
           <div className="search-box"><Search size={16} /><input aria-label="Search houses" placeholder="Search houses..." value={search} onChange={(event) => setSearch(event.target.value)} /><kbd>⌘ K</kbd></div>
@@ -279,13 +444,13 @@ function App() {
 
         <section className="houses-section">
           <div className="section-heading"><div><div className="eyebrow">THE NEIGHBORHOOD</div><h2>Your houses <span className="heading-count">{houses.length}</span></h2><p>All the projects you’ve brought to life.</p></div><button className="button button-secondary" onClick={() => setShowAddHouse(true)}><Plus size={16} /> Add a house</button></div>
-          <div className="filter-row"><div className="filter-pills">{['All houses', 'Live', 'Needs setup'].map((filter) => <button key={filter} onClick={() => setFilters(filter)} className={`filter-pill ${filters === filter ? 'selected' : ''}`}>{filter}{filter === 'All houses' && <span>{houses.length}</span>}</button>)}</div><button className="sort-button" onClick={() => setToast('Houses are sorted by recently added.')}><ListFilter size={15} /> Recently added <ChevronDown size={14} /></button></div>
-          {filteredHouses.length > 0 ? <div className="house-grid">{filteredHouses.slice(0, 4).map((house) => <article key={house.id} className="house-card">
+          <div className="filter-row"><div className="filter-pills">{['All houses', 'Live', 'Needs setup'].map((filter) => <button key={filter} onClick={() => setFilters(filter)} className={`filter-pill ${filters === filter ? 'selected' : ''}`}>{filter}{filter === 'All houses' && <span>{houses.length}</span>}</button>)}</div><div className="layout-switch"><button className={houseLayout === 'map' ? 'selected' : ''} onClick={() => { setHouseLayout('map'); localStorage.setItem('beacon-layout', 'map'); }} aria-label="Neighborhood map view"><Map size={14}/></button><button className={houseLayout === 'list' ? 'selected' : ''} onClick={() => { setHouseLayout('list'); localStorage.setItem('beacon-layout', 'list'); }} aria-label="House list view"><List size={14}/></button></div></div>
+          {filteredHouses.length > 0 ? <div className={`house-grid ${houseLayout === 'map' ? 'neighborhood-map' : 'neighborhood-list'}`}>{filteredHouses.slice(0, 4).map((house) => <article key={house.id} className="house-card">
             <div className="house-card-top"><HouseMark house={house} /><button className="icon-button card-more" aria-label={`Connect ${house.name} to Home Beacon`} onClick={() => openHouseIntegration(house)}><MoreHorizontal size={19} /></button></div>
             <div className="house-name-row"><h3>{house.name}</h3><span className={`house-status ${house.status}`}><i />{house.status === 'live' ? 'Live' : 'Connect'}</span></div>
             <p className="house-description">{house.description}</p>
             <div className="house-tags">{house.tags.slice(0, 2).map((tag) => <span key={tag} className="tag">{tag}</span>)}<span className="tag type-tag">{house.type}</span></div>
-            <div className="house-card-bottom"><span className="house-url"><Globe2 size={13} />{house.url}</span><a href={house.url.startsWith('http') ? house.url : `https://${house.url}`} target="_blank" rel="noreferrer" className="external-link" aria-label={`Open ${house.name}`}><ExternalLink size={15} /></a></div>
+            <div className="house-card-bottom"><span className="house-url"><Globe2 size={13} />{house.url}</span><a href={houseHref(house.url)} target="_blank" rel="noreferrer" className="external-link" aria-label={`Open ${house.name}`}><ExternalLink size={15} /></a></div>
           </article>)}</div> : <div className="empty-state"><div className="empty-icon"><House size={23} /></div><h3>No houses found</h3><p>Try another search or filter to find a project.</p><button className="button button-secondary" onClick={() => { setSearch(''); setFilters('All houses'); }}>Clear filters</button></div>}
           {houses.length > 4 && <button className="view-all" onClick={() => setActiveTab('houses')}>See all {houses.length} houses <ArrowRight size={15} /></button>}
         </section>
@@ -299,17 +464,21 @@ function App() {
         <footer className="page-footer"><span>Made with care, for all the things you make.</span><span><span className="footer-dot" /> All systems cozy</span></footer>
       </div>}
 
-      {activeTab === 'houses' && <div className="page-wrap subpage-wrap"><div className="subpage-heading"><div><div className="eyebrow">YOUR LITTLE CORNER OF THE INTERNET</div><h1>Your houses</h1><p className="page-subtitle">Every project, right where you left it.</p></div><button className="button button-primary" onClick={() => setShowAddHouse(true)}><Plus size={16} /> Add a house</button></div><div className="filter-row house-page-filter"><div className="filter-pills">{['All houses', 'Live', 'Needs setup'].map((filter) => <button key={filter} onClick={() => setFilters(filter)} className={`filter-pill ${filters === filter ? 'selected' : ''}`}>{filter}</button>)}</div><button className="sort-button"><ListFilter size={15} /> Recently added <ChevronDown size={14} /></button></div>{filteredHouses.length ? <div className="house-grid full-house-grid">{filteredHouses.map((house) => <article key={house.id} className="house-card"><div className="house-card-top"><HouseMark house={house} /><button className="icon-button card-more" aria-label={`Connect ${house.name} to Home Beacon`} onClick={() => openHouseIntegration(house)}><MoreHorizontal size={19} /></button></div><div className="house-name-row"><h3>{house.name}</h3><span className={`house-status ${house.status}`}><i />{house.status === 'live' ? 'Live' : 'Connect'}</span></div><p className="house-description">{house.description}</p><div className="house-tags">{house.tags.map((tag) => <span key={tag} className="tag">{tag}</span>)}<span className="tag type-tag">{house.type}</span></div><div className="house-card-bottom"><span className="house-url"><Globe2 size={13} />{house.url}</span><a href={house.url.startsWith('http') ? house.url : `https://${house.url}`} target="_blank" rel="noreferrer" className="external-link"><ExternalLink size={15} /></a></div><div className="health-line"><span><Activity size={13} /> {house.status === 'live' ? `Reachable · checked ${house.checked}` : 'Health checks not connected'}</span></div></article>)}</div> : <div className="empty-state"><div className="empty-icon"><House size={23} /></div><h3>No houses found</h3><p>Try a different search or add your first house.</p><button className="button button-primary" onClick={() => setShowAddHouse(true)}><Plus size={16} /> Add a house</button></div>}</div>}
+      {activeTab === 'houses' && <div className="page-wrap subpage-wrap"><div className="subpage-heading"><div><div className="eyebrow">YOUR LITTLE CORNER OF THE INTERNET</div><h1>Your houses</h1><p className="page-subtitle">Every project, right where you left it.</p></div><button className="button button-primary" onClick={() => setShowAddHouse(true)}><Plus size={16} /> Add a house</button></div><div className="filter-row house-page-filter"><div className="filter-pills">{['All houses', 'Live', 'Needs setup'].map((filter) => <button key={filter} onClick={() => setFilters(filter)} className={`filter-pill ${filters === filter ? 'selected' : ''}`}>{filter}</button>)}</div><button className="sort-button"><ListFilter size={15} /> Recently added <ChevronDown size={14} /></button></div>{filteredHouses.length ? <div className="house-grid full-house-grid">{filteredHouses.map((house) => <article key={house.id} className="house-card"><div className="house-card-top"><HouseMark house={house} /><button className="icon-button card-more" aria-label={`Connect ${house.name} to Home Beacon`} onClick={() => openHouseIntegration(house)}><MoreHorizontal size={19} /></button></div><div className="house-name-row"><h3>{house.name}</h3><span className={`house-status ${house.status}`}><i />{house.status === 'live' ? 'Live' : 'Connect'}</span></div><p className="house-description">{house.description}</p><div className="house-tags">{house.tags.map((tag) => <span key={tag} className="tag">{tag}</span>)}<span className="tag type-tag">{house.type}</span></div><div className="house-card-bottom"><span className="house-url"><Globe2 size={13} />{house.url}</span><a href={houseHref(house.url)} target="_blank" rel="noreferrer" className="external-link"><ExternalLink size={15} /></a></div><div className="health-line"><span><Activity size={13} /> Client heartbeat · {house.heartbeatAt} · feed fetch · {house.lastFeedFetchAt}</span><span className="client-version">{house.clientVersion}</span></div><div className="maintenance-controls">{house.maintenance ? <><span className="maintenance-pill">Maintenance {house.maintenanceUntil ? `until ${new Date(house.maintenanceUntil).toLocaleString()}` : 'on'}</span><button onClick={() => setMaintenance(house, false)}><Undo2 size={13}/> Undo</button></> : house.maintenanceExpired ? <><span className="maintenance-pill">Maintenance expired {new Date(house.maintenanceUntil).toLocaleString()}</span><button onClick={() => setMaintenance(house, false)}>Clear</button></> : <button onClick={() => setMaintenance(house, true)}><Settings2 size={13}/> Maintenance</button>}</div></article>)}</div> : <div className="empty-state"><div className="empty-icon"><House size={23} /></div><h3>No houses found</h3><p>Try a different search or add your first house.</p><button className="button button-primary" onClick={() => setShowAddHouse(true)}><Plus size={16} /> Add a house</button></div>}</div>}
 
-      {activeTab === 'broadcasts' && <div className="page-wrap subpage-wrap"><div className="subpage-heading"><div><div className="eyebrow">ONE NOTE, EVERYWHERE IT NEEDS TO BE</div><h1>Broadcasts</h1><p className="page-subtitle">A simple way to keep your houses in sync.</p></div><button className="button button-primary" onClick={openBroadcast}><Megaphone size={16} /> New announcement</button></div><div className="broadcast-info"><div className="broadcast-info-icon"><Zap size={17} /></div><div><strong>A note from Home reaches connected houses.</strong><p>{isDemo ? 'This sample preview saves notes in your browser only. Live delivery needs the Home Beacon client in each house.' : 'Announcements are saved in your shared workspace. A house must install the Home Beacon client to display them.'}</p></div><button onClick={() => setToast('The shared announcement inbox is ready; project-side delivery adapters are the next step.')} aria-label="More about broadcasts"><ArrowRight size={16} /></button></div><div className="broadcast-list-heading"><div><h2>All announcements</h2><span>{broadcasts.length} total</span></div><button className="sort-button"><ListFilter size={15} /> All status <ChevronDown size={14} /></button></div><div className="broadcast-list">{broadcasts.map((item) => <article className="broadcast-card" key={item.id}><div className={`broadcast-card-icon ${item.color}`}><Megaphone size={17} /></div><div className="broadcast-main"><div className="broadcast-title-line"><h3>{item.title}</h3><span className={`activity-status ${item.status.toLowerCase()}`}><i />{item.status}</span></div><p>{item.message}</p><div className="activity-meta"><span><Globe2 size={12} />{item.audience}</span><span>·</span><span>{item.kind}</span><span>·</span><span>{item.time}</span></div></div><button className="icon-button" onClick={() => setToast('Announcement actions will be available with the connected database.')} aria-label="More announcement options"><MoreHorizontal size={20} /></button></article>)}{broadcasts.length === 0 && <div className="empty-state"><div className="empty-icon"><Megaphone size={23} /></div><h3>Your first note is waiting</h3><p>Send an announcement to the houses in your neighborhood.</p><button className="button button-primary" onClick={openBroadcast}><Megaphone size={16} /> Write an announcement</button></div>}</div></div>}
+      {activeTab === 'broadcasts' && <div className="page-wrap subpage-wrap"><div className="subpage-heading"><div><div className="eyebrow">THE NEIGHBORHOOD SIGNAL DESK</div><h1>Signal Center</h1><p className="page-subtitle">A simple way to keep your houses in sync.</p></div><button className="button button-primary" onClick={openBroadcast}><Megaphone size={16} /> New announcement</button></div><div className="broadcast-info"><div className="broadcast-info-icon"><Zap size={17} /></div><div><strong>A note from Home reaches connected houses.</strong><p>{isDemo ? 'This sample preview saves notes in your browser only. Live delivery needs the Home Beacon client in each house.' : 'Announcements are saved in your shared workspace. A web house on any hosting provider can install the Home Beacon client to display them.'}</p></div><button onClick={() => setToast('The shared announcement inbox is ready; project-side delivery adapters are the next step.')} aria-label="More about broadcasts"><ArrowRight size={16} /></button></div><div className="broadcast-list-heading"><div><h2>All signals</h2><span>{broadcasts.length} total</span></div><button className="sort-button"><ListFilter size={15} /> All status <ChevronDown size={14} /></button></div><div className="broadcast-list">{broadcasts.map((item) => <article className="broadcast-card" key={item.id}><div className={`broadcast-card-icon ${item.color}`}><Megaphone size={17} /></div><div className="broadcast-main"><div className="broadcast-title-line"><h3>{item.title}</h3><span className={`activity-status ${item.status.toLowerCase()}`}><i />{item.status}</span></div><p>{item.message}</p><div className="activity-meta"><span><Globe2 size={12} />{item.audience}</span><span>·</span><span>{item.kind}</span><span>·</span><span>{item.time}</span></div></div><div className="broadcast-actions">{item.status === 'Draft' && <><button className="icon-button" onClick={() => editBroadcast(item)} aria-label="Edit draft"><Pencil size={15}/></button><button className="icon-button" onClick={() => setBroadcastStatus(item, 'active')} aria-label="Publish draft"><Play size={16}/></button></>}{item.status === 'Live' || item.status === 'Scheduled' ? <button className="icon-button" onClick={() => setBroadcastStatus(item, 'paused')} aria-label="Pause announcement"><Pause size={16}/></button> : item.status === 'Paused' ? <button className="icon-button" onClick={() => setBroadcastStatus(item, 'active')} aria-label="Resume announcement"><Play size={16}/></button> : null}{item.status !== 'Withdrawn' && <button className="icon-button" onClick={() => setBroadcastStatus(item, 'withdrawn')} aria-label="Withdraw announcement"><Undo2 size={16}/></button>}</div></article>)}{broadcasts.length === 0 && <div className="empty-state"><div className="empty-icon"><Megaphone size={23} /></div><h3>Your first note is waiting</h3><p>Send an announcement to the houses in your neighborhood.</p><button className="button button-primary" onClick={openBroadcast}><Megaphone size={16} /> Write an announcement</button></div>}</div></div>}
 
-      {activeTab === 'settings' && <div className="page-wrap subpage-wrap"><div className="subpage-heading"><div><div className="eyebrow">MAKE YOURSELF AT HOME</div><h1>Settings</h1><p className="page-subtitle">A few details about your Home Beacon.</p></div></div><div className="settings-card"><div className="settings-card-head"><div className="settings-icon"><ShieldCheck size={18} /></div><div><h2>Workspace setup</h2><p>{isDemo ? 'Preview data lives in this browser.' : `Signed in as ${session?.user?.email || 'your account'}.`}</p></div><span className="setup-badge">{isDemo ? 'LOCAL PREVIEW' : 'SYNCED'}</span></div><div className="settings-row"><div><strong>Shared database</strong><p>{isDemo ? 'Sign in to sync your houses and announcements across devices.' : 'Your houses and announcements sync through the selected Supabase workspace.'}</p></div><span className="coming-badge">{isDemo ? 'Not syncing' : 'Connected'}</span></div><div className="settings-row"><div><strong>House integrations</strong><p>Copy the optional web client snippet from a house card to receive public announcements.</p></div><span className="coming-badge">Web client ready</span></div><div className="settings-row"><div><strong>GitHub & Vercel</strong><p>Connect your project accounts to show deployment activity here.</p></div><span className="coming-badge">Later</span></div><div className="settings-note"><CircleHelp size={15} /><span>{isDemo ? 'Nothing is synced or sent to your projects in preview mode.' : 'Announcements are stored centrally, but houses still need the Home Beacon client to display them.'}</span></div>{isDemo && supabaseConfigured ? <div className="settings-actions"><button className="button button-primary" onClick={() => setIsPreview(false)}><Github size={15} /> Sign in to sync</button></div> : !isDemo && <div className="settings-actions"><button className="button button-secondary" onClick={signOut}><LogOut size={15} /> Sign out</button></div>}</div></div>}
+
+      {activeTab === 'feedback' && <div className="page-wrap subpage-wrap"><div className="subpage-heading"><div><div className="eyebrow">WHAT YOUR VISITORS ARE TELLING YOU</div><h1>Feedback inbox</h1><p className="page-subtitle">Messages submitted from houses where feedback is enabled.</p></div><button className="button button-secondary" onClick={loadFeedback}><Activity size={15}/> Refresh inbox</button></div><div className="feedback-list">{feedbackLoading ? <p className="page-subtitle">Loading feedback…</p> : feedback.map((item) => <article className="feedback-card" key={item.id}><span className="feedback-type">{item.category}</span><div><strong>{houses.find((h) => h.id === item.project_id)?.name || 'House'}</strong><p>{item.message}</p><small>{new Date(item.created_at).toLocaleString()}</small></div><select aria-label="Feedback status" value={item.status} onChange={(e) => updateFeedback(item.id, e.target.value)}><option value="new">New</option><option value="reviewed">Reviewed</option><option value="resolved">Resolved</option></select></article>)}{!feedbackLoading && feedback.length === 0 && <div className="empty-state"><div className="empty-icon"><MessageSquare size={23}/></div><h3>Your inbox is quiet</h3><p>Enable House feedback in Settings to receive visitor messages.</p><button className="button button-secondary" onClick={() => setActiveTab('settings')}>Open settings</button></div>}</div></div>}
+      {activeTab === 'activity' && <div className="page-wrap subpage-wrap"><div className="subpage-heading"><div><div className="eyebrow">PROJECT PULSE</div><h1>Activity feed</h1><p className="page-subtitle">Public GitHub commits and deployment statuses from your houses.</p></div><button className="button button-secondary" onClick={loadGithubActivity}><Github size={15}/> Refresh activity</button></div><div className="activity-feed">{activityItems.map((item) => <article className="feedback-card" key={item.id}><span className="feedback-type">{item.source}</span><div><strong>{item.title}</strong><p>{item.description}</p><small>{item.time}</small></div><a className="text-button" href={item.url} target="_blank" rel="noreferrer">Open <ExternalLink size={13}/></a></article>)}{activityItems.length === 0 && <div className="empty-state"><div className="empty-icon"><Activity size={23}/></div><h3>No connected activity yet</h3><p>Add a public GitHub repository to a house to see commits and provider deployment statuses reported to GitHub.</p></div>}</div></div>}
+
+      {activeTab === 'settings' && <div className="page-wrap subpage-wrap"><div className="subpage-heading"><div><div className="eyebrow">MAKE YOURSELF AT HOME</div><h1>Settings</h1><p className="page-subtitle">A few details about your Home Beacon.</p></div></div><div className="settings-card"><div className="settings-card-head"><div className="settings-icon"><ShieldCheck size={18} /></div><div><h2>Workspace setup</h2><p>{isDemo ? 'Preview data lives in this browser.' : `Signed in as ${session?.user?.email || 'your account'}.`}</p></div><span className="setup-badge">{isDemo ? 'LOCAL PREVIEW' : 'SYNCED'}</span></div><div className="settings-row"><div><strong>Shared database</strong><p>{isDemo ? 'Sign in to sync your houses and announcements across devices.' : 'Your houses and announcements sync through the selected Supabase workspace.'}</p></div><span className="coming-badge">{isDemo ? 'Not syncing' : 'Connected'}</span></div><div className="settings-row"><div><strong>House integrations</strong><p>Copy the optional web client snippet from a house card to receive public announcements.</p></div><span className="coming-badge">Web client ready</span></div><div className="settings-row"><div><strong>Neighborhood theme</strong><p>Choose your Beacon Harbor atmosphere.</p></div><select className="theme-select" value={theme} onChange={(event) => { setTheme(event.target.value); localStorage.setItem('beacon-theme', event.target.value); }}><option value="sunlit">Sunlit Harbor</option><option value="night">Night Signal</option></select></div><div className="settings-row"><div><strong>Neighborhood directory</strong><p>Let your connected houses discover other opted-in houses.</p></div><button disabled={!houses.length} className={`toggle ${houses.some((h) => h.discoverable) ? 'on' : ''}`} onClick={toggleDiscoverability} aria-label="Toggle neighborhood discoverability"><i/></button></div><div className="settings-row"><div><strong>House feedback</strong><p>Enable the in-house feedback form across your houses.</p></div><button disabled={!houses.length} className={`toggle ${houses.some((h) => h.feedbackEnabled) ? 'on' : ''}`} onClick={toggleFeedback} aria-label="Toggle house feedback"><i/></button></div><div className="settings-row"><div><strong>Project activity & deployments</strong><p>Connect a public GitHub repository to show commits and deployment statuses from any provider that reports deployments to GitHub. House links and the Home Beacon client work with Vercel, Render, Netlify, and other web hosts.</p></div><span className="coming-badge">No provider login</span></div><div className="settings-note"><CircleHelp size={15} /><span>{isDemo ? 'Nothing is synced or sent to your projects in preview mode.' : 'Announcements are stored centrally, but houses still need the Home Beacon client to display them.'}</span></div>{isDemo && supabaseConfigured ? <div className="settings-actions"><button className="button button-primary" onClick={() => setIsPreview(false)}><Github size={15} /> Sign in to sync</button></div> : !isDemo && <div className="settings-actions"><button className="button button-secondary" onClick={signOut}><LogOut size={15} /> Sign out</button></div>}</div></div>}
     </main>
 
-    {showBroadcast && <Modal title="Send a little note" eyebrow="BROADCAST TO YOUR NEIGHBORHOOD" onClose={() => setShowBroadcast(false)} wide><form onSubmit={publishBroadcast} className="modal-form"><p className="modal-intro">Keep your houses in the loop. Your announcement will appear anywhere the Home Beacon integration is installed.</p><label className="field-label">Give it a title <span>OPTIONAL</span><input maxLength="70" value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} placeholder="A little heads up..." /></label><label className="field-label">Your message<textarea required maxLength="320" rows="4" value={form.message} onChange={(event) => setForm({ ...form, message: event.target.value })} placeholder="What's happening in your neighborhood?" /><span className="char-count">{form.message.length}/320</span></label><div className="field-label">Who should see it?</div><div className="audience-options"><label className={`audience-option ${form.audience === 'all' ? 'chosen' : ''}`}><input type="radio" name="audience" value="all" checked={form.audience === 'all'} onChange={() => setForm({ ...form, audience: 'all' })} /><span className="audience-radio" /><span><strong>All houses</strong><small>Send to all {houses.length} houses</small></span><Globe2 size={17} /></label><label className={`audience-option ${form.audience === 'selected' ? 'chosen' : ''}`}><input type="radio" name="audience" value="selected" checked={form.audience === 'selected'} onChange={() => setForm({ ...form, audience: 'selected' })} /><span className="audience-radio" /><span><strong>Choose houses</strong><small>Pick specific projects</small></span><House size={17} /></label></div>{form.audience === 'selected' && <div className="house-picker">{houses.map((house) => <label key={house.id} className="house-picker-row"><input type="checkbox" checked={Boolean(broadcastSelected[house.id])} onChange={(event) => setBroadcastSelected({ ...broadcastSelected, [house.id]: event.target.checked })} /><HouseMark house={house} size="small" /><span>{house.name}</span><span className={`house-status ${house.status}`}><i />{house.status === 'live' ? 'Live' : 'Connect'}</span></label>)}</div>}<div className="field-label">How should it appear?</div><div className="delivery-options">{[{ name: 'Banner', icon: Radio, hint: 'At the top of the app' }, { name: 'Notice', icon: Bell, hint: 'A more visible note' }].map(({ name, icon: Icon, hint }) => <button type="button" key={name} onClick={() => setForm({ ...form, kind: name })} className={`delivery-option ${form.kind === name ? 'chosen' : ''}`}><Icon size={17} /><span><strong>{name}</strong><small>{hint}</small></span>{form.kind === name && <Check size={15} className="delivery-check" />}</button>)}</div><div className="modal-footnote"><ShieldCheck size={14} /> Announcements are public to visitors on connected houses. Don’t include private information.</div><div className="modal-actions"><button type="button" className="button button-secondary" onClick={() => setShowBroadcast(false)}>Not now</button><button type="submit" className="button button-primary"><Send size={15} /> Send announcement</button></div></form></Modal>}
+    {showBroadcast && <Modal title={editingBroadcastId ? 'Edit announcement' : 'Send a little note'} eyebrow={editingBroadcastId ? 'UPDATE YOUR SIGNAL' : 'BROADCAST TO YOUR NEIGHBORHOOD'} onClose={() => { setShowBroadcast(false); setEditingBroadcastId(null); }} wide><form onSubmit={publishBroadcast} className="modal-form"><p className="modal-intro">Keep your houses in the loop. Your announcement will appear anywhere the Home Beacon integration is installed.</p><label className="field-label">Give it a title <span>OPTIONAL</span><input maxLength="70" value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} placeholder="A little heads up..." /></label><label className="field-label">Your message<textarea required maxLength="320" rows="4" value={form.message} onChange={(event) => setForm({ ...form, message: event.target.value })} placeholder="What's happening in your neighborhood?" /><span className="char-count">{form.message.length}/320</span></label><div className="field-label">Who should see it?</div><div className="audience-options"><label className={`audience-option ${form.audience === 'all' ? 'chosen' : ''}`}><input type="radio" name="audience" value="all" checked={form.audience === 'all'} onChange={() => setForm({ ...form, audience: 'all' })} /><span className="audience-radio" /><span><strong>All houses</strong><small>Send to all {houses.length} houses</small></span><Globe2 size={17} /></label><label className={`audience-option ${form.audience === 'selected' ? 'chosen' : ''}`}><input type="radio" name="audience" value="selected" checked={form.audience === 'selected'} onChange={() => setForm({ ...form, audience: 'selected' })} /><span className="audience-radio" /><span><strong>Choose houses</strong><small>Pick specific projects</small></span><House size={17} /></label></div>{form.audience === 'selected' && <div className="house-picker">{houses.map((house) => <label key={house.id} className="house-picker-row"><input type="checkbox" checked={Boolean(broadcastSelected[house.id])} onChange={(event) => setBroadcastSelected({ ...broadcastSelected, [house.id]: event.target.checked })} /><HouseMark house={house} size="small" /><span>{house.name}</span><span className={`house-status ${house.status}`}><i />{house.status === 'live' ? 'Live' : 'Connect'}</span></label>)}</div>}<div className="schedule-fields"><label className="field-label">Starts<input type="datetime-local" value={announcementStarts} onChange={(e) => { setAnnouncementStarts(e.target.value); if (e.target.value) setAnnouncementState('scheduled'); }}/></label><label className="field-label">Ends (optional)<input type="datetime-local" value={announcementEnds} onChange={(e) => setAnnouncementEnds(e.target.value)}/></label></div><label className="field-label">Publish state<select value={announcementState} onChange={(e) => setAnnouncementState(e.target.value)}><option value="active">Publish now</option><option value="scheduled">Schedule</option><option value="draft">Save draft</option></select></label><div className="announcement-preview"><small>PREVIEW</small><strong>{form.title || 'A note from Home'}</strong><span>{form.message || 'Your announcement preview appears here.'}</span></div><div className="field-label">How should it appear?</div><div className="delivery-options">{[{ name: 'Banner', icon: Radio, hint: 'At the top of the app' }, { name: 'Notice', icon: Bell, hint: 'A more visible note' }].map(({ name, icon: Icon, hint }) => <button type="button" key={name} onClick={() => setForm({ ...form, kind: name })} className={`delivery-option ${form.kind === name ? 'chosen' : ''}`}><Icon size={17} /><span><strong>{name}</strong><small>{hint}</small></span>{form.kind === name && <Check size={15} className="delivery-check" />}</button>)}</div><div className="modal-footnote"><ShieldCheck size={14} /> Announcements are public to visitors on connected houses. Don’t include private information.</div><div className="modal-actions"><button type="button" className="button button-secondary" onClick={() => setShowBroadcast(false)}>Not now</button><button type="submit" className="button button-primary"><Send size={15} /> {editingBroadcastId ? 'Save changes' : announcementState === 'draft' ? 'Save draft' : announcementState === 'scheduled' || announcementStarts ? 'Schedule announcement' : 'Publish announcement'}</button></div></form></Modal>}
 
-    {showAddHouse && <Modal title="Welcome a new house" eyebrow="GROW YOUR NEIGHBORHOOD" onClose={() => setShowAddHouse(false)}><form onSubmit={addHouse} className="modal-form"><p className="modal-intro">Add a project you’ve made. You can link its code and connect it to Home Beacon later.</p><label className="field-label">House name<input required maxLength="48" value={houseForm.name} onChange={(event) => setHouseForm({ ...houseForm, name: event.target.value })} placeholder="e.g. My brilliant little app" /></label><label className="field-label">Live link<input required value={houseForm.url} onChange={(event) => setHouseForm({ ...houseForm, url: event.target.value })} placeholder="my-app.vercel.app" /></label><label className="field-label">What kind of house is it?<select value={houseForm.type} onChange={(event) => setHouseForm({ ...houseForm, type: event.target.value })}><option>Web app</option><option>Website</option><option>Android app</option><option>Other</option></select></label><label className="field-label">A short description <span>OPTIONAL</span><input maxLength="90" value={houseForm.description} onChange={(event) => setHouseForm({ ...houseForm, description: event.target.value })} placeholder="What does this project do?" /></label><div className="modal-footnote"><Link2 size={14} /> {isDemo ? 'This house will be saved in your current browser only.' : 'This house will be added to your shared Home Beacon workspace.'}</div><div className="modal-actions"><button type="button" className="button button-secondary" onClick={() => setShowAddHouse(false)}>Cancel</button><button type="submit" className="button button-primary"><Plus size={15} /> Add to my houses</button></div></form></Modal>}
-    {integrationHouse && <Modal title={`Connect ${integrationHouse.name}`} eyebrow="ADD THIS HOUSE CLIENT" onClose={() => setIntegrationHouse(null)} wide><div className="integration-content"><p className="modal-intro">Add this small script to the app’s HTML shell. It checks for active announcements and shows a dismissible in-app banner or notice.</p><div className="integration-code"><code>{integrationSnippet}</code></div><button className="button button-primary copy-integration" onClick={copyIntegrationSnippet}><Link2 size={15} /> Copy script</button><div className="integration-warning"><ShieldCheck size={16} /><span>This uses a publishable Supabase key and exposes only public announcements—not your account data or service credentials.</span></div><ol className="integration-steps"><li>Deploy Home Beacon to its stable Vercel domain.</li><li>Replace the script’s preview URL with that domain, then paste the snippet into your house’s root HTML or app shell.</li><li>Keep the project ID and Supabase settings intact; announcements will refresh about once a minute.</li></ol></div></Modal>}
+    {showAddHouse && <Modal title="Welcome a new house" eyebrow="GROW YOUR NEIGHBORHOOD" onClose={() => setShowAddHouse(false)}><form onSubmit={addHouse} className="modal-form"><p className="modal-intro">Add a project you’ve made. You can link its code and connect it to Home Beacon later.</p><label className="field-label">House name<input required maxLength="48" value={houseForm.name} onChange={(event) => setHouseForm({ ...houseForm, name: event.target.value })} placeholder="e.g. My brilliant little app" /></label><label className="field-label">Live link<input required value={houseForm.url} onChange={(event) => setHouseForm({ ...houseForm, url: event.target.value })} placeholder="my-app.onrender.com" /></label><label className="field-label">Public GitHub repository <span>OPTIONAL</span><input value={houseForm.repo} onChange={(event) => setHouseForm({ ...houseForm, repo: event.target.value })} placeholder="owner/repository" /></label><label className="field-label">What kind of house is it?<select value={houseForm.type} onChange={(event) => setHouseForm({ ...houseForm, type: event.target.value })}><option>Web app</option><option>Website</option><option>Android app</option><option>Other</option></select></label><label className="field-label">A short description <span>OPTIONAL</span><input maxLength="90" value={houseForm.description} onChange={(event) => setHouseForm({ ...houseForm, description: event.target.value })} placeholder="What does this project do?" /></label><div className="modal-footnote"><Link2 size={14} /> {isDemo ? 'This house will be saved in your current browser only.' : 'This house will be added to your shared Home Beacon workspace.'}</div><div className="modal-actions"><button type="button" className="button button-secondary" onClick={() => setShowAddHouse(false)}>Cancel</button><button type="submit" className="button button-primary"><Plus size={15} /> Add to my houses</button></div></form></Modal>}
+    {integrationHouse && <Modal title={`Connect ${integrationHouse.name}`} eyebrow="ADD THIS HOUSE CLIENT" onClose={() => setIntegrationHouse(null)} wide><div className="integration-content"><p className="modal-intro">Add this small script to the app’s HTML shell. It works from any browser-based host, including Render, Vercel, Netlify, or your own domain; it checks for announcements, checks in, and can show maintenance, neighborhood, and feedback tools.</p><div className="integration-code"><code>{integrationSnippet}</code></div><button className="button button-primary copy-integration" onClick={copyIntegrationSnippet}><Link2 size={15} /> Copy script</button><div className="integration-project-settings"><label className="field-label">Public GitHub repository <span>OPTIONAL</span><input placeholder="owner/repository" value={integrationForm.repo} onChange={(e) => setIntegrationForm({ ...integrationForm, repo: e.target.value })}/></label><button className="button button-secondary" onClick={saveIntegrationSettings}>Save repository link</button></div><div className="integration-warning"><ShieldCheck size={16} /><span>This uses a publishable Supabase key and exposes only public announcements—not your account data or service credentials.</span></div><ol className="integration-steps"><li>Use the Home Beacon domain in production so the client script stays stable.</li><li>Replace the script’s preview URL with that domain, then paste the snippet into your web house’s root HTML or app shell.</li><li>Keep the project ID and public Supabase settings intact; the client checks in about once a minute on any web host.</li></ol></div></Modal>}
     {toast && <div className="toast"><span className="toast-check"><Check size={14} /></span>{toast}<button onClick={() => setToast('')} aria-label="Dismiss"><X size={14} /></button></div>}
   </div>;
 }
