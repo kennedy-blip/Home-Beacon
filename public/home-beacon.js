@@ -65,8 +65,9 @@
       const response = await fetch(endpoint, {
         method: 'POST',
         headers: {
+          // Publishable keys are opaque API keys, not JWTs. Keep them in apikey;
+          // sending the same value as Authorization causes Supabase JWT validation to fail.
           apikey: publishableKey,
-          Authorization: `Bearer ${publishableKey}`,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ p_project_id: projectId }),
