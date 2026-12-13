@@ -3,12 +3,13 @@ import {
   Activity, ArrowDownRight, ArrowRight, ArrowUpRight, Bell, Check, CheckCheck,
   ChevronDown, CircleHelp, Clock3, Command, ExternalLink, Github, Globe2, House,
   LayoutGrid, Link2, ListFilter, LoaderCircle, LogOut, Megaphone, Menu, MoreHorizontal, Plus, Radio,
-  Search, Send, Settings2, ShieldCheck, Smartphone, Sparkles, X, Zap, CalendarDays, Map, List, MessageSquare, Pause, Play, Undo2, Pencil,
+  Search, Send, Settings2, ShieldCheck, Smartphone, Sparkles, X, Zap, CalendarDays, Map, List, MessageSquare, Pause, Play, Undo2, Pencil, Download,
 } from 'lucide-react';
 import { supabase, supabaseConfigured, supabasePublishableKey, supabaseUrl, toBroadcast, toHouse } from './lib/supabase.js';
 import { houseHref, normalizeHouseUrl } from './lib/house-url.js';
 import { getAnnouncementStatus } from './lib/announcement-status.js';
 import './feedback.css';
+import './pwa.css';
 
 const SEED_HOUSES = [
   { id: 'h1', name: 'Pocket Pantry', description: 'A little home for your recipes.', url: 'pocket-pantry.vercel.app', type: 'Web app', icon: '🥑', color: 'mint', tags: ['Food', 'Personal'], status: 'live', checked: '2 min ago', repo: 'pocket-pantry' },
@@ -50,6 +51,18 @@ function Modal({ title, eyebrow, onClose, children, wide = false }) {
   </div>;
 }
 
+function InstallGuide({ onClose }) {
+  return <Modal title="Home Beacon on your desktop" eyebrow="A DESKTOP-READY PROJECT HOME" onClose={onClose}>
+    <div className="install-guide">
+      <p className="modal-intro">Install Home Beacon as its own app window and launch it from your desktop, dock, or app menu. Your same sign-in, houses, announcements, and inbox stay available.</p>
+      <div className="install-guide-card"><strong>Chrome or Microsoft Edge</strong><span>Use the install icon in the address bar, or open the browser menu and choose “Install Home Beacon”.</span></div>
+      <div className="install-guide-card"><strong>Safari on macOS</strong><span>Choose <b>File → Add to Dock</b> to keep Home Beacon in your Dock and open it as an app.</span></div>
+      <div className="install-guide-card"><strong>Firefox on desktop</strong><span>Open Home Beacon in a browser tab; Firefox desktop does not offer manifest-based PWA installation.</span></div>
+      <div className="modal-footnote"><ShieldCheck size={14} /> The installed app uses the same secure website and account. Internet is still required to sync your workspace and contact Supabase.</div>
+    </div>
+  </Modal>;
+}
+
 function HouseMark({ house, size = 'large' }) {
   return <div className={`house-mark ${house.color || 'mint'} ${size}`} aria-hidden="true">{house.icon || '⌂'}</div>;
 }
@@ -62,13 +75,19 @@ function App() {
   const isDemo = isPreview || !supabaseConfigured;
   const [houses, setHouses] = useState(() => supabaseConfigured ? [] : load('beacon-houses', SEED_HOUSES));
   const [broadcasts, setBroadcasts] = useState(() => supabaseConfigured ? [] : load('beacon-broadcasts', SEED_BROADCASTS));
-  const [activeTab, setActiveTab] = useState('overview');
+  const [activeTab, setActiveTab] = useState(() => {
+    const requestedTab = new URLSearchParams(window.location.search).get('tab');
+    return NAV.some((item) => item.id === requestedTab) ? requestedTab : 'overview';
+  });
   const [search, setSearch] = useState('');
   const [showBroadcast, setShowBroadcast] = useState(false);
   const [showAddHouse, setShowAddHouse] = useState(false);
   const [integrationHouse, setIntegrationHouse] = useState(null);
   const [showNotifications, setShowNotifications] = useState(false);
   const [mobileNav, setMobileNav] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState(null);
+  const [showInstallGuide, setShowInstallGuide] = useState(false);
+  const [isAppInstalled, setIsAppInstalled] = useState(() => window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true);
   const [toast, setToast] = useState('');
   const [filters, setFilters] = useState('All houses');
   const [form, setForm] = useState({ title: '', message: '', audience: 'all', kind: 'Banner' });
@@ -100,6 +119,24 @@ function App() {
       setAuthLoading(false);
     });
     return () => { alive = false; subscription.unsubscribe(); };
+  }, []);
+
+  useEffect(() => {
+    const onBeforeInstall = (event) => { event.preventDefault(); setInstallPrompt(event); };
+    const onInstalled = () => { setIsAppInstalled(true); setInstallPrompt(null); setToast('Home Beacon is installed and ready in your app menu.'); };
+    const displayMode = window.matchMedia?.('(display-mode: standalone)');
+    const onDisplayModeChange = () => setIsAppInstalled(Boolean(displayMode?.matches) || navigator.standalone === true);
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onInstalled);
+    displayMode?.addEventListener?.('change', onDisplayModeChange);
+    if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
+      navigator.serviceWorker.register('/sw.js').catch(() => { /* optional offline shell */ });
+    }
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onInstalled);
+      displayMode?.removeEventListener?.('change', onDisplayModeChange);
+    };
   }, []);
 
   useEffect(() => {
@@ -400,14 +437,24 @@ function App() {
   };
 
   const markAllRead = () => { setShowNotifications(false); setToast('You’re all caught up.'); };
+  const installApp = async () => {
+    if (isAppInstalled) { setToast('Home Beacon is already installed on this device.'); return; }
+    if (!installPrompt) { setShowInstallGuide(true); return; }
+    try {
+      await installPrompt.prompt();
+      const choice = await installPrompt.userChoice;
+      if (choice?.outcome === 'accepted') setToast('Home Beacon is installing. Find it in your apps or dock.');
+    } catch { setShowInstallGuide(true); }
+    setInstallPrompt(null);
+  };
 
   if (supabaseConfigured && authLoading && !isPreview) return <div className="auth-loading"><LoaderCircle size={26} /><span>Opening your Home Beacon…</span></div>;
-  if (supabaseConfigured && !session && !isPreview) return <div className="auth-page"><div className="auth-brand"><span className="brand-symbol"><Radio size={22} /></span><span className="brand-copy"><strong>home beacon</strong><small>YOUR PROJECT HOME</small></span></div><section className="auth-card"><div className="auth-illustration"><div className="auth-orbit orbit-one" /><div className="auth-orbit orbit-two" /><span className="auth-house">⌂</span><span className="auth-star star-one">✳</span><span className="auth-star star-two">✦</span></div><div className="eyebrow">WELCOME BACK, HOME KEEPER</div><h1>Your projects,<br />all under one roof.</h1><p>Sign in to manage your houses and send announcements from one calm place.</p>{authError && <div className="auth-error">{authError}</div>}<button className="button button-primary auth-signin" onClick={signInWithGitHub}><Github size={17} /> Continue with GitHub</button><div className="auth-security"><ShieldCheck size={14} /> Your workspace is private to your account.</div><button className="auth-preview-link" onClick={enterPreview}>Just exploring? Open the sample preview</button></section><div className="auth-bottom">A home for the things you make <span>·</span> Home Beacon</div></div>;
+  if (supabaseConfigured && !session && !isPreview) return <div className="auth-page"><div className="auth-brand"><span className="brand-symbol"><img className="brand-mark-img" src="/favicon.svg" alt="" /></span><span className="brand-copy"><strong>home beacon</strong><small>YOUR PROJECT HOME</small></span></div><section className="auth-card"><div className="auth-illustration"><div className="auth-orbit orbit-one" /><div className="auth-orbit orbit-two" /><span className="auth-house">⌂</span><span className="auth-star star-one">✳</span><span className="auth-star star-two">✦</span></div><div className="eyebrow">WELCOME BACK, HOME KEEPER</div><h1>Your projects,<br />all under one roof.</h1><p>Sign in to manage your houses and send announcements from one calm place.</p>{authError && <div className="auth-error">{authError}</div>}<button className="button button-primary auth-signin" onClick={signInWithGitHub}><Github size={17} /> Continue with GitHub</button><button className="button button-secondary auth-install" onClick={installApp}><Download size={15} /> {isAppInstalled ? 'Installed on this device' : 'Install Home Beacon'}</button><div className="auth-security"><ShieldCheck size={14} /> Your workspace is private to your account.</div><button className="auth-preview-link" onClick={enterPreview}>Just exploring? Open the sample preview</button></section><div className="auth-bottom">A home for the things you make <span>·</span> Home Beacon</div>{showInstallGuide && <InstallGuide onClose={() => setShowInstallGuide(false)} />}</div>;
 
   return <div className={`app-shell theme-${theme}`}>
     <aside className={`sidebar ${mobileNav ? 'sidebar-open' : ''}`}>
       <button className="brand" onClick={() => { setActiveTab('overview'); setMobileNav(false); }}>
-        <span className="brand-symbol"><Radio size={22} strokeWidth={2.2} /></span>
+        <span className="brand-symbol"><img className="brand-mark-img" src="/favicon.svg" alt="" /></span>
         <span className="brand-copy"><strong>home beacon</strong><small>YOUR PROJECT HOME</small></span>
       </button>
       <div className="workspace-card">
@@ -423,6 +470,7 @@ function App() {
       <div className="sidebar-spacer" />
       <div className="sidebar-tip"><span className="tip-spark"><Sparkles size={15} /></span><strong>Your neighborhood, at a glance.</strong><p>Bring your projects together, one house at a time.</p><button onClick={() => setToast(isDemo ? 'Preview changes stay in this browser. Sign in to sync your workspace.' : 'Your workspace is protected by your Supabase sign-in.')}>How it works <ArrowRight size={13} /></button></div>
       <div className="sidebar-bottom">
+        <button className="sidebar-install-button" onClick={installApp} aria-label={isAppInstalled ? 'Home Beacon is installed' : 'Install Home Beacon on this device'}><Download size={16} /><span>{isAppInstalled ? 'Installed app' : 'Install desktop app'}</span></button>
         <button className={`nav-item ${activeTab === 'settings' ? 'active' : ''}`} onClick={() => { setActiveTab('settings'); setMobileNav(false); }}><Settings2 size={18} /><span>Settings</span></button>
         <div className="profile-row"><div className="profile-avatar">{session?.user?.email?.[0]?.toUpperCase() || 'K'}</div><div className="profile-copy"><strong>{session?.user?.email || 'Home Keeper'}</strong><small>{isDemo ? 'Local preview' : 'Signed in'}</small></div>{!isDemo && <button className="icon-button" aria-label="Sign out" onClick={signOut}><LogOut size={16} /></button>}</div>
       </div>
@@ -488,6 +536,7 @@ function App() {
 
     {showAddHouse && <Modal title="Welcome a new house" eyebrow="GROW YOUR NEIGHBORHOOD" onClose={() => setShowAddHouse(false)}><form onSubmit={addHouse} className="modal-form"><p className="modal-intro">Add a project you’ve made. You can link its code and connect it to Home Beacon later.</p><label className="field-label">House name<input required maxLength="48" value={houseForm.name} onChange={(event) => setHouseForm({ ...houseForm, name: event.target.value })} placeholder="e.g. My brilliant little app" /></label><label className="field-label">Live link<input required value={houseForm.url} onChange={(event) => setHouseForm({ ...houseForm, url: event.target.value })} placeholder="my-app.onrender.com" /></label><label className="field-label">Public GitHub repository <span>OPTIONAL</span><input value={houseForm.repo} onChange={(event) => setHouseForm({ ...houseForm, repo: event.target.value })} placeholder="owner/repository" /></label><label className="field-label">What kind of house is it?<select value={houseForm.type} onChange={(event) => setHouseForm({ ...houseForm, type: event.target.value })}><option>Web app</option><option>Website</option><option>Android app</option><option>Other</option></select></label><label className="field-label">A short description <span>OPTIONAL</span><input maxLength="90" value={houseForm.description} onChange={(event) => setHouseForm({ ...houseForm, description: event.target.value })} placeholder="What does this project do?" /></label><div className="modal-footnote"><Link2 size={14} /> {isDemo ? 'This house will be saved in your current browser only.' : 'This house will be added to your shared Home Beacon workspace.'}</div><div className="modal-actions"><button type="button" className="button button-secondary" onClick={() => setShowAddHouse(false)}>Cancel</button><button type="submit" className="button button-primary"><Plus size={15} /> Add to my houses</button></div></form></Modal>}
     {integrationHouse && <Modal title={`Connect ${integrationHouse.name}`} eyebrow="ADD THIS HOUSE CLIENT" onClose={() => setIntegrationHouse(null)} wide><div className="integration-content"><p className="modal-intro">Install the Home Beacon client in this web house using the script below. It works on any browser-based host, including Render, Netlify, Vercel, and custom domains.</p><div className="integration-code"><code>{integrationSnippet}</code></div><button className="button button-primary copy-integration" onClick={copyIntegrationSnippet}><Link2 size={15} /> Copy install script</button><div className="feedback-install-setting"><span>Visitor feedback on this house: <strong>{integrationHouse.feedbackEnabled ? 'On' : 'Off'}</strong></span><button className="button button-secondary" onClick={async () => { const enabled = !integrationHouse.feedbackEnabled; const saved = await updateHouse(integrationHouse, { feedback_enabled: enabled, feedbackEnabled: enabled }); if (saved) { setIntegrationHouse({ ...integrationHouse, feedbackEnabled: enabled }); setToast(`Visitor feedback ${enabled ? 'enabled' : 'disabled'} for ${integrationHouse.name}.`); } }}>{integrationHouse.feedbackEnabled ? 'Turn off' : 'Turn on'}</button></div><div className="integration-project-settings"><label className="field-label">Public GitHub repository <span>OPTIONAL</span><input placeholder="owner/repository" value={integrationForm.repo} onChange={(e) => setIntegrationForm({ ...integrationForm, repo: e.target.value })}/></label><button className="button button-secondary" onClick={saveIntegrationSettings}>Save repository link</button></div><div className="integration-warning"><ShieldCheck size={16} /><span>This uses a publishable Supabase key and exposes only public announcements—not your account data or service credentials.</span></div><ol className="integration-steps"><li>Plain HTML or Vite/React/Vue: paste the copied script into the root HTML file, usually <code>index.html</code>, before <code>&lt;/body&gt;</code>.</li><li>Next.js: load the same script with <code>next/script</code> and <code>strategy=&quot;afterInteractive&quot;</code> in your root layout.</li><li>Use the production Home Beacon dashboard URL, and keep the project ID and public Supabase settings intact. Turn feedback on above for a feedback form to appear in this house.</li><li>Deploy the site on any web host. The client checks in about once a minute; no hosting-provider login or plugin is required.</li></ol></div></Modal>}
+    {showInstallGuide && <InstallGuide onClose={() => setShowInstallGuide(false)} />}
     {toast && <div className="toast"><span className="toast-check"><Check size={14} /></span>{toast}<button onClick={() => setToast('')} aria-label="Dismiss"><X size={14} /></button></div>}
   </div>;
 }

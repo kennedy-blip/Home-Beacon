@@ -30,8 +30,15 @@ The client checks for announcements and maintenance state, reports its heartbeat
 
 The script URL is generated from the dashboard's current origin. Use the stable production dashboard when copying installation snippets, rather than a temporary preview URL. The `?v=2.2.0` query helps browsers pick up client updates after deployment.
 
+## Install Home Beacon on a desktop
+
+Home Beacon is an installable Progressive Web App (PWA). On supported desktop browsers, choose **Install desktop app** in the dashboard or use the browser’s install control. Chrome and Edge can install it as a standalone window; Safari on macOS can add it to the Dock. Firefox desktop can still use the full site in a browser tab.
+
+The installed app keeps the same signed-in workspace and project features. Its offline cache covers the app shell and static assets only; signing in, loading workspace data, submitting feedback, and other Supabase-backed actions require an internet connection.
+
 ## Features
 
+- Installable desktop PWA with a custom Home Beacon icon, standalone window, desktop shortcuts, and an offline shell fallback.
 - GitHub sign-in through Supabase Auth and a local demo preview.
 - Beacon Harbor house map/list, health indicators, theme selection, and generic HTTP(S) project links.
 - Signal Center drafts, scheduling, previews, targeting, pause/resume, publish, and withdraw controls.

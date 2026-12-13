@@ -1,0 +1,100 @@
+.brand-mark-img {
+  display: block;
+  width: 28px;
+  height: 28px;
+}
+
+.sidebar-install-button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 39px;
+  margin: 0 0 8px;
+  padding: 0 11px;
+  border: 1px solid #dce9e3;
+  border-radius: 9px;
+  background: linear-gradient(110deg, #edf7f1, #f8f5e9);
+  color: #176d73;
+  font-size: 11px;
+  font-weight: 700;
+  text-align: left;
+  transition: border-color .16s, box-shadow .16s, transform .16s;
+}
+
+.sidebar-install-button:hover {
+  transform: translateY(-1px);
+  border-color: #b8d6cb;
+  box-shadow: 0 5px 15px #176d7312;
+}
+
+.sidebar-install-button svg {
+  flex: none;
+}
+
+.auth-install {
+  width: 100%;
+  margin-top: 10px;
+}
+
+.install-guide {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.install-guide-card {
+  display: grid;
+  gap: 4px;
+  padding: 12px 13px;
+  border: 1px solid #e6ece8;
+  border-radius: 10px;
+  background: linear-gradient(110deg, #f5faf6, #fbfaf6);
+}
+
+.install-guide-card strong {
+  color: #254851;
+  font-size: 11px;
+}
+
+.install-guide-card span {
+  color: #737d80;
+  font-size: 10px;
+  line-height: 1.55;
+}
+
+.install-guide .modal-footnote {
+  margin-top: 2px;
+}
+
+.theme-night .sidebar-install-button {
+  border-color: #31524f;
+  background: linear-gradient(110deg, #203c42, #293b3b);
+  color: #b7e5d5;
+}
+
+.theme-night .install-guide-card {
+  border-color: #2a3b4d;
+  background: linear-gradient(110deg, #20343a, #253440);
+}
+
+.theme-night .install-guide-card strong {
+  color: #dcefe9;
+}
+
+.theme-night .install-guide-card span {
+  color: #adbdc2;
+}
+
+@media (min-width: 1500px) {
+  .page-wrap {
+    max-width: 1480px;
+    padding-right: 56px;
+    padding-left: 56px;
+  }
+
+  .topbar {
+    padding-right: 56px;
+    padding-left: 56px;
+  }
+}

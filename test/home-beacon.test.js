@@ -147,6 +147,33 @@ test('house URLs accept generic web hosts and reject unsafe schemes or credentia
   assert.equal(houseHref('render.example'), 'https://render.example');
 });
 
+test('desktop web app is installable with branded icons and offline shell', async () => {
+  const manifest = JSON.parse(await readFile(new URL('../public/manifest.webmanifest', import.meta.url), 'utf8'));
+  const index = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  const serviceWorker = await readFile(new URL('../public/sw.js', import.meta.url), 'utf8');
+  assert.equal(manifest.name, 'Home Beacon — Your Project Home');
+  assert.equal(manifest.short_name, 'Home Beacon');
+  assert.equal(manifest.start_url, '/');
+  assert.equal(manifest.display, 'standalone');
+  assert.ok(manifest.icons.some((icon) => icon.sizes === '192x192'));
+  assert.ok(manifest.icons.some((icon) => icon.sizes === '512x512' && icon.purpose === 'any'));
+  assert.ok(manifest.icons.some((icon) => icon.sizes === '512x512' && icon.purpose === 'maskable'));
+  assert.match(index, /rel="manifest" href="\/manifest\.webmanifest"/);
+  for (const icon of manifest.icons) {
+    const png = await readFile(new URL(`../public${icon.src}`, import.meta.url));
+    assert.equal(png.toString('ascii', 1, 4), 'PNG');
+    assert.equal(png.readUInt32BE(16), Number(icon.sizes.split('x')[0]));
+  }
+  assert.match(serviceWorker, /request\.mode === 'navigate'/);
+  assert.match(serviceWorker, /url\.origin !== self\.location\.origin/);
+  assert.match(serviceWorker, /caches\.match\('\/'\)/);
+  const app = await readFile(new URL('../src/App.jsx', import.meta.url), 'utf8');
+  assert.match(app, /beforeinstallprompt/);
+  assert.match(app, /appinstalled/);
+  assert.match(app, /Home Beacon on your desktop/);
+  assert.match(app, /requestedTab/);
+});
+
 test('activity feed reads public GitHub commits and provider deployment statuses without provider credentials', async () => {
   const app = await readFile(new URL('../src/App.jsx', import.meta.url), 'utf8');
   assert.match(app, /api\.github\.com\/repos\/\$\{repo\}\/commits/);
