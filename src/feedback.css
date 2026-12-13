@@ -1,0 +1,70 @@
+.house-feedback-control,
+.feedback-install-setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-top: 1px solid #f1f2f4;
+  padding: 9px 0;
+  color: #727889;
+  font-size: 10px;
+}
+
+.house-feedback-control strong,
+.feedback-install-setting strong {
+  color: #41485a;
+  font-weight: 650;
+}
+
+.house-feedback-control button,
+.feedback-install-setting button {
+  flex: none;
+  border: 1px solid #dedfe7;
+  border-radius: 7px;
+  background: #fff;
+  color: #4f5680;
+  padding: 6px 9px;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.house-feedback-control button:hover,
+.feedback-install-setting button:hover {
+  border-color: #aaa5e8;
+  background: #f8f7ff;
+}
+
+.neighborhood-list .house-feedback-control {
+  grid-column: 1 / -1;
+}
+
+.feedback-card .feedback-recipient {
+  margin-top: 2px;
+  color: #8c91a0;
+  font-size: 9px;
+}
+
+.theme-night .house-feedback-control,
+.theme-night .feedback-install-setting {
+  border-color: #2a3b4d;
+  color: #afbdc2;
+}
+
+.theme-night .house-feedback-control strong,
+.theme-night .feedback-install-setting strong {
+  color: #edf3f2;
+}
+
+.theme-night .house-feedback-control button,
+.theme-night .feedback-install-setting button {
+  border-color: #35495a;
+  background: #223342;
+  color: #d4e0e2;
+}
+
+.integration-steps code {
+  border-radius: 4px;
+  background: #f1f2f6;
+  padding: 1px 4px;
+  color: #53586b;
+}
