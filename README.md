@@ -1,40 +1,41 @@
 # Home Beacon
 
-A creator's home for keeping independent web apps and APKs connected. The first milestone includes the responsive Home dashboard, private sign-in, a shared Supabase workspace, house registration, and a lightweight web-house announcement client.
+Home Beacon is a dashboard and lightweight web client for connecting independent projects. It supports provider-neutral house links and browser-based sites hosted on Render, Netlify, Vercel, or custom domains.
 
-## Run locally
+## Run the dashboard locally
 
 1. Copy `.env.example` to `.env.local` and set the Supabase URL and publishable key.
-2. Install and start the app:
+2. Install dependencies and start the app:
 
 ```sh
 npm install
 npm run dev
 ```
 
-The selected Supabase project has the `home_beacon_projects` and `home_beacon_announcements` tables, owner-scoped RLS policies, and Realtime publication entries from `supabase/migrations/20261212095554_home_beacon_core.sql`. A narrow public feed RPC for installed house clients is in `20261212100006_home_beacon_public_feed.sql`.
+Run the checks with `npm test` and build the static dashboard with `npm run build`.
 
-## Current features
+## Database setup
 
-- Sign in with GitHub through Supabase Auth; sample preview mode is available without signing in.
-- Add web, website, Android, and other houses to the authenticated workspace.
-- Create announcements for all houses or selected houses and choose Banner or Notice presentation.
-- Persist workspace data in Supabase and refresh it across sessions; dashboard changes subscribe to Supabase Realtime.
-- Copy a framework-agnostic script snippet for a connected web house. The client polls the narrow public announcement feed and displays dismissible notices.
-- Run `npm test` to verify the public client sends publishable keys only via the `apikey` header.
-- Search/filter houses; responsive desktop and mobile navigation.
-- Optional sample preview using browser local storage. Sample records are not copied into the real workspace.
+Apply the SQL files in `supabase/migrations/` to your Supabase project in filename order. The schema uses `home_beacon_`-prefixed tables so it can coexist with unrelated apps in the same database. Dashboard rows are owner-scoped with RLS. The installed house client only uses a publishable key and narrowly scoped public RPCs; never put a Supabase secret/service-role key in a browser app.
 
-## Connect a web house
+## Install the Home Beacon client in a web house
 
-Sign in, add a real project to the shared workspace, then choose the connect action on its card. Add the snippet to the house’s root HTML or app shell. Once Home Beacon has a stable Vercel domain, use that domain for the script URL (the copy action in a development preview uses the preview origin). The client polls every 45 seconds and remains non-blocking if Home Beacon is unavailable.
+1. Sign into the dashboard, add the site under **Your houses**, and select **Connect** on that house.
+2. Turn **Visitor feedback** on for that house if you want visitors to send notes. You can manage feedback separately for each house from its house card or the Connect panel.
+3. Copy the generated install script. It includes that house's project ID and the public Supabase settings.
+4. Add the snippet to the site's root HTML file. For plain HTML or Vite/React/Vue, put it in `index.html` before `</body>`. For Next.js, load the same script with `next/script` using `strategy="afterInteractive"` in the root layout.
+5. Deploy the site to any web host. No hosting-provider login, plugin, or provider-specific URL is required.
 
-Announcements shown in houses are **public to their visitors**. The frontend uses only the Supabase publishable key, and the public feed returns only active announcement content for the requested project. Never put a Supabase secret/service-role key in this frontend or in a house.
+The client checks for announcements and maintenance state, reports its heartbeat, and provides the neighborhood panel and (when enabled) a feedback form. Each feedback submission asks the visitor for their name or project name; the dashboard shows that sender separately from the house that received the note. Existing feedback entries remain available and display as anonymous because older client versions did not collect sender names. Older installed clients can still submit anonymous feedback.
 
-## Still to build
+The script URL is generated from the dashboard's current origin. Use the stable production dashboard when copying installation snippets, rather than a temporary preview URL. The `?v=2.2.0` query helps browsers pick up client updates after deployment.
 
-GitHub/Vercel deployment metadata, automated health checks, scheduled announcements, web push, Android push, and more complete announcement management are not implemented yet. Android apps will need a separate client/push integration.
+## Features
 
-## Database
-
-The migration uses `home_beacon_`-prefixed table names so it can coexist with unrelated apps in the selected Supabase project. Authenticated owners can access only their rows, protected by RLS.
+- GitHub sign-in through Supabase Auth and a local demo preview.
+- Beacon Harbor house map/list, health indicators, theme selection, and generic HTTP(S) project links.
+- Signal Center drafts, scheduling, previews, targeting, pause/resume, publish, and withdraw controls.
+- Provider-neutral client installation for browser-based houses; Android apps need a separate native client.
+- Per-house visitor feedback controls and an owner-only feedback inbox with sender/recipient labels.
+- Optional neighborhood discovery and public house announcements, with no provider credentials in the house client.
+- Public GitHub commits and deployment statuses where a configured repository exposes them.

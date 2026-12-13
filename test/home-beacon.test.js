@@ -12,17 +12,24 @@ function createElement(tagName) {
     addEventListener(name, listener) { this.listeners[name] = listener; },
     append(...nodes) { this.children.push(...nodes); },
     replaceChildren(...nodes) { this.children = nodes; },
-    remove() { this.removed = true; },
+    querySelector(selector) { const className = selector.replace(/^\./, ''); return this.children.find((node) => node.className?.split(' ').includes(className)) || null; },
+    remove() { this.removed = true; this.isConnected = false; },
   };
 }
 
 function setup(fetchImpl) {
   const appended = [];
   const script = { dataset: { projectId: 'cf1b8d6d-2085-468e-bca8-3a0d7e1b0239', supabaseUrl: 'https://sample.supabase.co', publishableKey: 'sb_publishable_test' } };
+  const attach = (node) => { node.isConnected = true; appended.push(node); };
   const document = {
     currentScript: script, hidden: false,
-    head: { appendChild: (node) => appended.push(node) }, body: { appendChild: (node) => appended.push(node) },
-    createElement, querySelector: () => null, addEventListener() {},
+    head: { appendChild: attach }, body: { appendChild: attach },
+    createElement,
+    querySelector(selector) {
+      const className = selector.replace(/^\./, '');
+      return [...appended].reverse().find((node) => !node.removed && node.className?.split(' ').includes(className)) || null;
+    },
+    addEventListener() {},
   };
   const window = { setInterval: () => 1, clearInterval() {}, addEventListener() {} };
   const context = { document, window, fetch: fetchImpl, sessionStorage: { getItem: () => null, setItem() {} }, console, Set, JSON, Array, Date };
@@ -77,10 +84,46 @@ test('house client applies maintenance and submits feedback through the public R
   assert.ok(panel);
   const form = panel.children.find((node) => node.tagName === 'form');
   assert.ok(form);
+  const senderName = form.children.find((node) => node.tagName === 'input' && node.type === 'text' && node.tabIndex !== -1);
+  const message = form.children.find((node) => node.tagName === 'textarea');
+  assert.ok(senderName?.required);
+  senderName.value = 'Neighbor Project';
+  message.value = 'A helpful note';
   await form.listeners.submit({ preventDefault() {} });
   const feedbackCall = calls.find(({ url }) => url.endsWith('/home_beacon_submit_feedback'));
   assert.ok(feedbackCall);
   assert.equal(JSON.parse(feedbackCall.options.body).p_project_id, 'cf1b8d6d-2085-468e-bca8-3a0d7e1b0239');
+  assert.equal(JSON.parse(feedbackCall.options.body).p_sender_name, 'Neighbor Project');
+});
+
+test('feedback panel adds its form when settings load after the visitor opens it', async () => {
+  let resolveConfig;
+  const configResponse = new Promise((resolve) => { resolveConfig = resolve; });
+  const { appended } = setup(async (url) => {
+    if (url.endsWith('/home_beacon_public_config')) return { ok: true, json: () => configResponse };
+    if (url.endsWith('/home_beacon_public_feed')) return { ok: true, json: async () => [] };
+    if (url.endsWith('/home_beacon_public_directory')) return { ok: true, json: async () => [] };
+    return { ok: true, json: async () => true };
+  });
+  const launcher = appended.find((node) => node.className === 'hb-launcher');
+  await launcher.listeners.click();
+  const initialPanel = appended.find((node) => node.className === 'hb-panel' && !node.removed);
+  assert.equal(initialPanel.children.some((node) => node.tagName === 'form'), false);
+  resolveConfig([{ maintenance_mode: false, feedback_enabled: true }]);
+  await new Promise((resolve) => setImmediate(resolve));
+  const refreshedPanel = [...appended].reverse().find((node) => node.className === 'hb-panel' && !node.removed);
+  assert.ok(refreshedPanel.children.some((node) => node.tagName === 'form'));
+});
+
+test('feedback inbox separates visitor identity from the receiving house and legacy RPC stays compatible', async () => {
+  const app = await readFile(new URL('../src/App.jsx', import.meta.url), 'utf8');
+  const migration = await readFile(new URL('../supabase/migrations/20261212120000_home_beacon_feedback_sender.sql', import.meta.url), 'utf8');
+  assert.match(app, /From \{item\.sender_name\?\.trim\(\) \|\| 'Anonymous visitor'\}/);
+  assert.match(app, /Received by \{receivedHouse\?\.name \|\| 'Unknown house'\}/);
+  assert.match(app, /toggleHouseFeedback/);
+  assert.match(migration, /add column if not exists sender_name text/);
+  assert.match(migration, /home_beacon_submit_feedback\(uuid, text, text, text\) to anon, authenticated/);
+  assert.match(migration, /home_beacon_submit_feedback\(uuid, text, text, text, text\) to anon, authenticated/);
 });
 
 test('announcement states remain clear for drafts, schedules, pauses, expiry, and withdrawal', async () => {
