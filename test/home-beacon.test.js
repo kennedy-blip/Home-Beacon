@@ -184,3 +184,14 @@ test('activity feed reads public GitHub commits and provider deployment statuses
   assert.match(app, /any web host/);
   assert.doesNotMatch(app, /vercel-oauth|VERCEL_OAUTH_CLIENT_SECRET/);
 });
+
+test('house deletion requires an exact-name confirmation and scopes the database delete to its owner', async () => {
+  const app = await readFile(new URL('../src/App.jsx', import.meta.url), 'utf8');
+  const styles = await readFile(new URL('../src/house-delete.css', import.meta.url), 'utf8');
+  assert.match(app, /deleteConfirmationName\.trim\(\) !== house\.name/);
+  assert.match(app, /\.delete\(\)[\s\S]*?\.eq\('id', house\.id\)\.eq\('owner_id', session\.user\.id\)/);
+  assert.match(app, /visitor feedback/);
+  assert.match(app, /Delete house permanently/);
+  assert.match(app, /\.contains\('project_ids', \[house\.id\]\)/);
+  assert.match(styles, /\.button-danger:disabled/);
+});

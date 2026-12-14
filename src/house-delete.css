@@ -1,0 +1,52 @@
+.button-danger {
+  border: 1px solid #d45555;
+  background: #c74444;
+  color: #fff;
+  box-shadow: 0 4px 10px #c744441c;
+}
+
+.button-danger:hover:not(:disabled) {
+  border-color: #b83d3d;
+  background: #b83d3d;
+  box-shadow: 0 5px 13px #c7444428;
+}
+
+.button-danger:disabled {
+  cursor: not-allowed;
+  opacity: .55;
+  transform: none;
+  box-shadow: none;
+}
+
+.delete-house-section {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-top: 20px;
+  padding: 15px 0 2px;
+  border-top: 1px solid #f0e7e7;
+}
+
+.delete-house-section strong {
+  color: #8e3d3d;
+  font-size: 10px;
+}
+
+.delete-house-section p {
+  margin: 4px 0 0;
+  color: #9296a6;
+  font-size: 9px;
+  line-height: 1.45;
+}
+
+@media (max-width: 480px) {
+  .delete-house-section {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .delete-house-section .button-danger {
+    align-self: stretch;
+  }
+}

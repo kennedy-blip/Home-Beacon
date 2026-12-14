@@ -30,6 +30,8 @@ The client checks for announcements and maintenance state, reports its heartbeat
 
 The script URL is generated from the dashboard's current origin. Use the stable production dashboard when copying installation snippets, rather than a temporary preview URL. The `?v=2.2.0` query helps browsers pick up client updates after deployment.
 
+To remove a house, open its **Connect** panel and choose **Delete house**. Home Beacon asks you to type the exact house name before permanently deleting it. This also removes feedback received for that house and clears it from selected-house announcement audiences. It does not delete or modify the hosted website; the existing client snippet remains on that site, but it will no longer connect to this workspace. If you add the house again later, generate and install a fresh snippet.
+
 ## Install Home Beacon on a desktop
 
 Home Beacon is an installable Progressive Web App (PWA). On supported desktop browsers, choose **Install desktop app** in the dashboard or use the browser’s install control. Chrome and Edge can install it as a standalone window; Safari on macOS can add it to the Dock. Firefox desktop can still use the full site in a browser tab.
