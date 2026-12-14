@@ -3,13 +3,14 @@ import {
   Activity, ArrowDownRight, ArrowRight, ArrowUpRight, Bell, Check, CheckCheck,
   ChevronDown, CircleHelp, Clock3, Command, ExternalLink, Github, Globe2, House,
   LayoutGrid, Link2, ListFilter, LoaderCircle, LogOut, Megaphone, Menu, MoreHorizontal, Plus, Radio,
-  Search, Send, Settings2, ShieldCheck, Smartphone, Sparkles, X, Zap, CalendarDays, Map, List, MessageSquare, Pause, Play, Undo2, Pencil, Download,
+  Search, Send, Settings2, ShieldCheck, Smartphone, Sparkles, X, Zap, CalendarDays, Map, List, MessageSquare, Pause, Play, Undo2, Pencil, Download, Trash2,
 } from 'lucide-react';
 import { supabase, supabaseConfigured, supabasePublishableKey, supabaseUrl, toBroadcast, toHouse } from './lib/supabase.js';
 import { houseHref, normalizeHouseUrl } from './lib/house-url.js';
 import { getAnnouncementStatus } from './lib/announcement-status.js';
 import './feedback.css';
 import './pwa.css';
+import './house-delete.css';
 
 const SEED_HOUSES = [
   { id: 'h1', name: 'Pocket Pantry', description: 'A little home for your recipes.', url: 'pocket-pantry.vercel.app', type: 'Web app', icon: '🥑', color: 'mint', tags: ['Food', 'Personal'], status: 'live', checked: '2 min ago', repo: 'pocket-pantry' },
@@ -83,6 +84,9 @@ function App() {
   const [showBroadcast, setShowBroadcast] = useState(false);
   const [showAddHouse, setShowAddHouse] = useState(false);
   const [integrationHouse, setIntegrationHouse] = useState(null);
+  const [housePendingDeletion, setHousePendingDeletion] = useState(null);
+  const [deleteConfirmationName, setDeleteConfirmationName] = useState('');
+  const [deletingHouse, setDeletingHouse] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
   const [mobileNav, setMobileNav] = useState(false);
   const [installPrompt, setInstallPrompt] = useState(null);
@@ -221,6 +225,60 @@ function App() {
     if (house.type === 'Android app') { setToast('Android needs its own native client; the web snippet is for browser-based sites only.'); return; }
     setIntegrationForm({ repo: house.repo || '' });
     setIntegrationHouse(house);
+  };
+
+  const deleteHouse = async (event) => {
+    event.preventDefault();
+    const house = housePendingDeletion;
+    if (!house || deletingHouse || deleteConfirmationName.trim() !== house.name) return;
+    setDeletingHouse(true);
+
+    if (!isDemo) {
+      const { data, error } = await supabase.from('home_beacon_projects').delete()
+        .eq('id', house.id).eq('owner_id', session.user.id).select('id').maybeSingle();
+      if (error || !data) {
+        setDeletingHouse(false);
+        setToast(`Could not delete ${house.name}: ${error?.message || 'House not found or you do not have permission.'}`);
+        return;
+      }
+    }
+
+    setHouses((items) => items.filter((item) => item.id !== house.id));
+    setFeedback((items) => items.filter((item) => item.project_id !== house.id));
+    setBroadcasts((items) => items.map((item) => {
+      const projectIds = item.project_ids || [];
+      if (!projectIds.includes(house.id)) return item;
+      const remainingIds = projectIds.filter((id) => id !== house.id);
+      const allHouses = item.all_houses === true || item.audience === 'All houses';
+      return {
+        ...item,
+        project_ids: remainingIds,
+        audience: allHouses ? item.audience : `${remainingIds.length} selected ${remainingIds.length === 1 ? 'house' : 'houses'}`,
+      };
+    }));
+
+    let cleanupFailed = false;
+    if (!isDemo) {
+      const { data: targetedAnnouncements, error } = await supabase.from('home_beacon_announcements')
+        .select('id, project_ids').eq('owner_id', session.user.id).eq('all_houses', false)
+        .contains('project_ids', [house.id]);
+      if (error) cleanupFailed = true;
+      else if (targetedAnnouncements?.length) {
+        const results = await Promise.all(targetedAnnouncements.map((announcement) => supabase
+          .from('home_beacon_announcements')
+          .update({ project_ids: announcement.project_ids.filter((id) => id !== house.id), updated_at: new Date().toISOString() })
+          .eq('id', announcement.id).eq('owner_id', session.user.id)));
+        cleanupFailed = results.some((result) => result.error);
+      }
+    }
+
+    setIntegrationHouse(null);
+    setHousePendingDeletion(null);
+    setDeleteConfirmationName('');
+    setDeletingHouse(false);
+    setToast(cleanupFailed
+      ? `${house.name} was deleted. Some announcement targeting could not be cleaned up; those signals will no longer reach this house.`
+      : `${house.name} was deleted. Its Home Beacon feedback was removed too.`);
   };
 
   const publishBroadcast = async (event) => {
@@ -535,7 +593,8 @@ function App() {
     {showBroadcast && <Modal title={editingBroadcastId ? 'Edit announcement' : 'Send a little note'} eyebrow={editingBroadcastId ? 'UPDATE YOUR SIGNAL' : 'BROADCAST TO YOUR NEIGHBORHOOD'} onClose={() => { setShowBroadcast(false); setEditingBroadcastId(null); }} wide><form onSubmit={publishBroadcast} className="modal-form"><p className="modal-intro">Keep your houses in the loop. Your announcement will appear anywhere the Home Beacon integration is installed.</p><label className="field-label">Give it a title <span>OPTIONAL</span><input maxLength="70" value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} placeholder="A little heads up..." /></label><label className="field-label">Your message<textarea required maxLength="320" rows="4" value={form.message} onChange={(event) => setForm({ ...form, message: event.target.value })} placeholder="What's happening in your neighborhood?" /><span className="char-count">{form.message.length}/320</span></label><div className="field-label">Who should see it?</div><div className="audience-options"><label className={`audience-option ${form.audience === 'all' ? 'chosen' : ''}`}><input type="radio" name="audience" value="all" checked={form.audience === 'all'} onChange={() => setForm({ ...form, audience: 'all' })} /><span className="audience-radio" /><span><strong>All houses</strong><small>Send to all {houses.length} houses</small></span><Globe2 size={17} /></label><label className={`audience-option ${form.audience === 'selected' ? 'chosen' : ''}`}><input type="radio" name="audience" value="selected" checked={form.audience === 'selected'} onChange={() => setForm({ ...form, audience: 'selected' })} /><span className="audience-radio" /><span><strong>Choose houses</strong><small>Pick specific projects</small></span><House size={17} /></label></div>{form.audience === 'selected' && <div className="house-picker">{houses.map((house) => <label key={house.id} className="house-picker-row"><input type="checkbox" checked={Boolean(broadcastSelected[house.id])} onChange={(event) => setBroadcastSelected({ ...broadcastSelected, [house.id]: event.target.checked })} /><HouseMark house={house} size="small" /><span>{house.name}</span><span className={`house-status ${house.status}`}><i />{house.status === 'live' ? 'Live' : 'Connect'}</span></label>)}</div>}<div className="schedule-fields"><label className="field-label">Starts<input type="datetime-local" value={announcementStarts} onChange={(e) => { setAnnouncementStarts(e.target.value); if (e.target.value) setAnnouncementState('scheduled'); }}/></label><label className="field-label">Ends (optional)<input type="datetime-local" value={announcementEnds} onChange={(e) => setAnnouncementEnds(e.target.value)}/></label></div><label className="field-label">Publish state<select value={announcementState} onChange={(e) => setAnnouncementState(e.target.value)}><option value="active">Publish now</option><option value="scheduled">Schedule</option><option value="draft">Save draft</option></select></label><div className="announcement-preview"><small>PREVIEW</small><strong>{form.title || 'A note from Home'}</strong><span>{form.message || 'Your announcement preview appears here.'}</span></div><div className="field-label">How should it appear?</div><div className="delivery-options">{[{ name: 'Banner', icon: Radio, hint: 'At the top of the app' }, { name: 'Notice', icon: Bell, hint: 'A more visible note' }].map(({ name, icon: Icon, hint }) => <button type="button" key={name} onClick={() => setForm({ ...form, kind: name })} className={`delivery-option ${form.kind === name ? 'chosen' : ''}`}><Icon size={17} /><span><strong>{name}</strong><small>{hint}</small></span>{form.kind === name && <Check size={15} className="delivery-check" />}</button>)}</div><div className="modal-footnote"><ShieldCheck size={14} /> Announcements are public to visitors on connected houses. Don’t include private information.</div><div className="modal-actions"><button type="button" className="button button-secondary" onClick={() => setShowBroadcast(false)}>Not now</button><button type="submit" className="button button-primary"><Send size={15} /> {editingBroadcastId ? 'Save changes' : announcementState === 'draft' ? 'Save draft' : announcementState === 'scheduled' || announcementStarts ? 'Schedule announcement' : 'Publish announcement'}</button></div></form></Modal>}
 
     {showAddHouse && <Modal title="Welcome a new house" eyebrow="GROW YOUR NEIGHBORHOOD" onClose={() => setShowAddHouse(false)}><form onSubmit={addHouse} className="modal-form"><p className="modal-intro">Add a project you’ve made. You can link its code and connect it to Home Beacon later.</p><label className="field-label">House name<input required maxLength="48" value={houseForm.name} onChange={(event) => setHouseForm({ ...houseForm, name: event.target.value })} placeholder="e.g. My brilliant little app" /></label><label className="field-label">Live link<input required value={houseForm.url} onChange={(event) => setHouseForm({ ...houseForm, url: event.target.value })} placeholder="my-app.onrender.com" /></label><label className="field-label">Public GitHub repository <span>OPTIONAL</span><input value={houseForm.repo} onChange={(event) => setHouseForm({ ...houseForm, repo: event.target.value })} placeholder="owner/repository" /></label><label className="field-label">What kind of house is it?<select value={houseForm.type} onChange={(event) => setHouseForm({ ...houseForm, type: event.target.value })}><option>Web app</option><option>Website</option><option>Android app</option><option>Other</option></select></label><label className="field-label">A short description <span>OPTIONAL</span><input maxLength="90" value={houseForm.description} onChange={(event) => setHouseForm({ ...houseForm, description: event.target.value })} placeholder="What does this project do?" /></label><div className="modal-footnote"><Link2 size={14} /> {isDemo ? 'This house will be saved in your current browser only.' : 'This house will be added to your shared Home Beacon workspace.'}</div><div className="modal-actions"><button type="button" className="button button-secondary" onClick={() => setShowAddHouse(false)}>Cancel</button><button type="submit" className="button button-primary"><Plus size={15} /> Add to my houses</button></div></form></Modal>}
-    {integrationHouse && <Modal title={`Connect ${integrationHouse.name}`} eyebrow="ADD THIS HOUSE CLIENT" onClose={() => setIntegrationHouse(null)} wide><div className="integration-content"><p className="modal-intro">Install the Home Beacon client in this web house using the script below. It works on any browser-based host, including Render, Netlify, Vercel, and custom domains.</p><div className="integration-code"><code>{integrationSnippet}</code></div><button className="button button-primary copy-integration" onClick={copyIntegrationSnippet}><Link2 size={15} /> Copy install script</button><div className="feedback-install-setting"><span>Visitor feedback on this house: <strong>{integrationHouse.feedbackEnabled ? 'On' : 'Off'}</strong></span><button className="button button-secondary" onClick={async () => { const enabled = !integrationHouse.feedbackEnabled; const saved = await updateHouse(integrationHouse, { feedback_enabled: enabled, feedbackEnabled: enabled }); if (saved) { setIntegrationHouse({ ...integrationHouse, feedbackEnabled: enabled }); setToast(`Visitor feedback ${enabled ? 'enabled' : 'disabled'} for ${integrationHouse.name}.`); } }}>{integrationHouse.feedbackEnabled ? 'Turn off' : 'Turn on'}</button></div><div className="integration-project-settings"><label className="field-label">Public GitHub repository <span>OPTIONAL</span><input placeholder="owner/repository" value={integrationForm.repo} onChange={(e) => setIntegrationForm({ ...integrationForm, repo: e.target.value })}/></label><button className="button button-secondary" onClick={saveIntegrationSettings}>Save repository link</button></div><div className="integration-warning"><ShieldCheck size={16} /><span>This uses a publishable Supabase key and exposes only public announcements—not your account data or service credentials.</span></div><ol className="integration-steps"><li>Plain HTML or Vite/React/Vue: paste the copied script into the root HTML file, usually <code>index.html</code>, before <code>&lt;/body&gt;</code>.</li><li>Next.js: load the same script with <code>next/script</code> and <code>strategy=&quot;afterInteractive&quot;</code> in your root layout.</li><li>Use the production Home Beacon dashboard URL, and keep the project ID and public Supabase settings intact. Turn feedback on above for a feedback form to appear in this house.</li><li>Deploy the site on any web host. The client checks in about once a minute; no hosting-provider login or plugin is required.</li></ol></div></Modal>}
+    {integrationHouse && <Modal title={`Connect ${integrationHouse.name}`} eyebrow="ADD THIS HOUSE CLIENT" onClose={() => setIntegrationHouse(null)} wide><div className="integration-content"><p className="modal-intro">Install the Home Beacon client in this web house using the script below. It works on any browser-based host, including Render, Netlify, Vercel, and custom domains.</p><div className="integration-code"><code>{integrationSnippet}</code></div><button className="button button-primary copy-integration" onClick={copyIntegrationSnippet}><Link2 size={15} /> Copy install script</button><div className="feedback-install-setting"><span>Visitor feedback on this house: <strong>{integrationHouse.feedbackEnabled ? 'On' : 'Off'}</strong></span><button className="button button-secondary" onClick={async () => { const enabled = !integrationHouse.feedbackEnabled; const saved = await updateHouse(integrationHouse, { feedback_enabled: enabled, feedbackEnabled: enabled }); if (saved) { setIntegrationHouse({ ...integrationHouse, feedbackEnabled: enabled }); setToast(`Visitor feedback ${enabled ? 'enabled' : 'disabled'} for ${integrationHouse.name}.`); } }}>{integrationHouse.feedbackEnabled ? 'Turn off' : 'Turn on'}</button></div><div className="integration-project-settings"><label className="field-label">Public GitHub repository <span>OPTIONAL</span><input placeholder="owner/repository" value={integrationForm.repo} onChange={(e) => setIntegrationForm({ ...integrationForm, repo: e.target.value })}/></label><button className="button button-secondary" onClick={saveIntegrationSettings}>Save repository link</button></div><div className="integration-warning"><ShieldCheck size={16} /><span>This uses a publishable Supabase key and exposes only public announcements—not your account data or service credentials.</span></div><ol className="integration-steps"><li>Plain HTML or Vite/React/Vue: paste the copied script into the root HTML file, usually <code>index.html</code>, before <code>&lt;/body&gt;</code>.</li><li>Next.js: load the same script with <code>next/script</code> and <code>strategy=&quot;afterInteractive&quot;</code> in your root layout.</li><li>Use the production Home Beacon dashboard URL, and keep the project ID and public Supabase settings intact. Turn feedback on above for a feedback form to appear in this house.</li><li>Deploy the site on any web host. The client checks in about once a minute; no hosting-provider login or plugin is required.</li></ol><div className="delete-house-section"><div><strong>Remove this house</strong><p>Delete it from your Home Beacon workspace.</p></div><button type="button" className="button button-danger" onClick={() => { setHousePendingDeletion(integrationHouse); setDeleteConfirmationName(''); setIntegrationHouse(null); }}><Trash2 size={14} /> Delete house</button></div></div></Modal>}
+    {housePendingDeletion && <Modal title={`Delete ${housePendingDeletion.name}?`} eyebrow="PERMANENT WORKSPACE CHANGE" onClose={() => { if (!deletingHouse) { setHousePendingDeletion(null); setDeleteConfirmationName(''); } }}><form className="modal-form" onSubmit={deleteHouse}><p className="modal-intro">This permanently removes <strong>{housePendingDeletion.name}</strong> from your Home Beacon workspace and deletes its visitor feedback. Any announcements targeting selected houses will stop targeting this one. This does not delete or modify your deployed website or remove its Home Beacon client script.</p><label className="field-label">Type <strong>{housePendingDeletion.name}</strong> to confirm<input autoComplete="off" required value={deleteConfirmationName} onChange={(event) => setDeleteConfirmationName(event.target.value)} placeholder={housePendingDeletion.name} /></label><div className="modal-actions"><button type="button" className="button button-secondary" disabled={deletingHouse} onClick={() => { setHousePendingDeletion(null); setDeleteConfirmationName(''); }}>Cancel</button><button type="submit" className="button button-danger" disabled={deletingHouse || deleteConfirmationName.trim() !== housePendingDeletion.name}><Trash2 size={15} /> {deletingHouse ? 'Deleting…' : 'Delete house permanently'}</button></div></form></Modal>}
     {showInstallGuide && <InstallGuide onClose={() => setShowInstallGuide(false)} />}
     {toast && <div className="toast"><span className="toast-check"><Check size={14} /></span>{toast}<button onClick={() => setToast('')} aria-label="Dismiss"><X size={14} /></button></div>}
   </div>;
