@@ -142,9 +142,21 @@ test('house URLs accept generic web hosts and reject unsafe schemes or credentia
   const { houseHref, normalizeHouseUrl } = await import('../src/lib/house-url.js');
   assert.equal(normalizeHouseUrl('my-project.onrender.com'), 'https://my-project.onrender.com');
   assert.equal(normalizeHouseUrl('https://my-project.onrender.com/docs/'), 'https://my-project.onrender.com/docs');
+  assert.equal(normalizeHouseUrl('https://downloads.example/releases/my-app.apk'), 'https://downloads.example/releases/my-app.apk');
   assert.equal(normalizeHouseUrl('javascript:alert(1)'), '');
   assert.equal(normalizeHouseUrl('https://user:pass@example.com'), '');
   assert.equal(houseHref('render.example'), 'https://render.example');
+});
+
+test('Android houses use a public APK/store link and keep their manage action available', async () => {
+  const app = await readFile(new URL('../src/App.jsx', import.meta.url), 'utf8');
+  const readme = await readFile(new URL('../README.md', import.meta.url), 'utf8');
+  assert.match(app, /APK download link or Play Store listing/);
+  assert.match(app, /Android app\' \? `Manage \$\{house\.name\}`/);
+  assert.match(app, /saveHouseLink/);
+  assert.match(app, /Get app/);
+  assert.match(app, /does not need a Vercel deployment or a live website/);
+  assert.match(readme, /does not require a deployed website, Vercel/);
 });
 
 test('desktop web app is installable with branded icons and offline shell', async () => {

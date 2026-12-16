@@ -30,7 +30,9 @@ The client checks for announcements and maintenance state, reports its heartbeat
 
 The script URL is generated from the dashboard's current origin. Use the stable production dashboard when copying installation snippets, rather than a temporary preview URL. The `?v=2.2.0` query helps browsers pick up client updates after deployment.
 
-To remove a house, open its **Connect** panel and choose **Delete house**. Home Beacon asks you to type the exact house name before permanently deleting it. This also removes feedback received for that house and clears it from selected-house announcement audiences. It does not delete or modify the hosted website; the existing client snippet remains on that site, but it will no longer connect to this workspace. If you add the house again later, generate and install a fresh snippet.
+For an Android project, choose **Android app** and enter a public HTTPS URL that downloads the APK or opens its Play Store listing. This can point directly to an `.apk` file and does not require a deployed website, Vercel, or a separate “live site” URL. The house card displays a **Get app** link, and its top-right manage button lets you edit the link or delete the record. This only tracks and opens the Android download/listing link; native Home Beacon announcements and feedback are not available in Android apps yet.
+
+To remove any house, open its top-right manage/Connect panel and choose **Delete house**. Home Beacon asks you to type the exact house name before permanently deleting it. This also removes feedback received for that house and clears it from selected-house announcement audiences. It does not delete or modify the hosted website or APK file. If you add the house again later, enter its app link again.
 
 ## Install Home Beacon on a desktop
 
@@ -44,7 +46,7 @@ The installed app keeps the same signed-in workspace and project features. Its o
 - GitHub sign-in through Supabase Auth and a local demo preview.
 - Beacon Harbor house map/list, health indicators, theme selection, and generic HTTP(S) project links.
 - Signal Center drafts, scheduling, previews, targeting, pause/resume, publish, and withdraw controls.
-- Provider-neutral client installation for browser-based houses; Android apps need a separate native client.
+- Provider-neutral client installation for browser-based houses, plus Android APK download/Play Store links (without native Home Beacon features).
 - Per-house visitor feedback controls and an owner-only feedback inbox with sender/recipient labels.
 - Optional neighborhood discovery and public house announcements, with no provider credentials in the house client.
 - Public GitHub commits and deployment statuses where a configured repository exposes them.
