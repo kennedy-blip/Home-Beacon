@@ -50,3 +50,48 @@
     align-self: stretch;
   }
 }
+
+.field-help {
+  display: block;
+  margin-top: 6px;
+  color: #858a99;
+  font-size: 9px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+.android-link-form {
+  margin: 15px 0 12px;
+}
+
+.android-link-form .field-label {
+  margin-top: 0;
+}
+
+.android-link-form .modal-actions {
+  margin-top: 14px;
+  padding-top: 12px;
+}
+
+.android-test-link {
+  width: fit-content;
+  margin-top: 3px;
+}
+
+.app-download-link {
+  width: auto;
+  gap: 5px;
+  padding: 0 8px;
+  border-color: #dce9e3;
+  background: #f4faf6;
+  color: #237b61;
+  font-size: 9px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.app-download-link:hover {
+  border-color: #b9d9c9;
+  background: #edf7f1;
+  color: #176d54;
+}
