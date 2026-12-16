@@ -221,6 +221,25 @@ function App() {
       setToast('Copy was blocked. Select the snippet and copy it manually.');
     }
   };
+  const copyNativeIntegrationConfig = async () => {
+    if (isDemo || !integrationHouse) { setToast('Sign in to a shared workspace to copy live app settings.'); return; }
+    const config = { project_id: integrationHouse.id, supabase_url: supabaseUrl, publishable_key: supabasePublishableKey };
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(config, null, 2));
+      setToast('Public Home Beacon app settings copied.');
+    } catch {
+      setToast('Copy was blocked. You can select the settings shown here and copy them manually.');
+    }
+  };
+  const toggleManagedHouseFeedback = async () => {
+    if (!integrationHouse) return;
+    const enabled = !integrationHouse.feedbackEnabled;
+    const saved = await updateHouse(integrationHouse, { feedback_enabled: enabled, feedbackEnabled: enabled });
+    if (saved) {
+      setIntegrationHouse({ ...integrationHouse, feedbackEnabled: enabled });
+      setToast(`Visitor feedback ${enabled ? 'enabled' : 'disabled'} for ${integrationHouse.name}.`);
+    }
+  };
   const openHouseIntegration = (house) => {
     setIntegrationForm({ repo: house.repo || '' });
     setHouseLinkForm(house.url || '');
@@ -615,16 +634,24 @@ function App() {
             <div className="modal-actions"><button className="button button-primary" type="submit"><Link2 size={15} /> Save app link</button></div>
           </form>
           <a className="button button-secondary android-test-link" href={houseHref(integrationHouse.url)} target="_blank" rel="noreferrer"><Download size={15} /> Test app link</a>
-          <div className="integration-warning"><ShieldCheck size={16} /><span>Home Beacon currently stores and opens this Android link. Native Home Beacon announcements and visitor feedback are not installed in Android apps.</span></div>
+          <div className="integration-warning"><ShieldCheck size={16} /><span>This link opens your APK or store listing. Use the open API settings below to add announcements and feedback to the app source code, then rebuild the app.</span></div>
         </> : isDemo ? <p className="modal-intro">This is sample data in a local preview. You can manage or delete the preview house here; a live Home Beacon script is available after signing into a shared workspace.</p> : <>
           <p className="modal-intro">Install the Home Beacon client in this web house using the script below. It works on any browser-based host, including Render, Netlify, Vercel, and custom domains.</p>
           <div className="integration-code"><code>{integrationSnippet}</code></div>
           <button className="button button-primary copy-integration" onClick={copyIntegrationSnippet}><Link2 size={15} /> Copy install script</button>
-          <div className="feedback-install-setting"><span>Visitor feedback on this house: <strong>{integrationHouse.feedbackEnabled ? 'On' : 'Off'}</strong></span><button className="button button-secondary" onClick={async () => { const enabled = !integrationHouse.feedbackEnabled; const saved = await updateHouse(integrationHouse, { feedback_enabled: enabled, feedbackEnabled: enabled }); if (saved) { setIntegrationHouse({ ...integrationHouse, feedbackEnabled: enabled }); setToast(`Visitor feedback ${enabled ? 'enabled' : 'disabled'} for ${integrationHouse.name}.`); } }}>{integrationHouse.feedbackEnabled ? 'Turn off' : 'Turn on'}</button></div>
           <div className="integration-project-settings"><label className="field-label">Public GitHub repository <span>OPTIONAL</span><input placeholder="owner/repository" value={integrationForm.repo} onChange={(event) => setIntegrationForm({ ...integrationForm, repo: event.target.value })} /></label><button className="button button-secondary" onClick={saveIntegrationSettings}>Save repository link</button></div>
           <div className="integration-warning"><ShieldCheck size={16} /><span>This uses a publishable Supabase key and exposes only public announcements—not your account data or service credentials.</span></div>
           <ol className="integration-steps"><li>Plain HTML or Vite/React/Vue: paste the copied script into the root HTML file, usually <code>index.html</code>, before <code>&lt;/body&gt;</code>.</li><li>Next.js: load the same script with <code>next/script</code> and <code>strategy=&quot;afterInteractive&quot;</code> in your root layout.</li><li>Use the production Home Beacon dashboard URL, and keep the project ID and public Supabase settings intact. Turn feedback on above for a feedback form to appear in this house.</li><li>Deploy the site on any web host. The client checks in about once a minute; no hosting-provider login or plugin is required.</li></ol>
         </>}
+        <section className="native-integration-card" aria-label="Cross-platform Home Beacon API integration">
+          <div className="eyebrow">OPEN HTTP API · ANY APP STACK</div>
+          <h3>Connect announcements and feedback in your app</h3>
+          <p>Use the same HTTPS endpoints from Kotlin, Java, Flutter, React Native, or any language with an HTTP client. Add the calls and your own UI to the app source, then rebuild it.</p>
+          <pre><code>{JSON.stringify({ project_id: integrationHouse.id, supabase_url: supabaseUrl || 'Set Supabase URL', publishable_key: supabasePublishableKey || 'Set publishable key' }, null, 2)}</code></pre>
+          <div className="native-integration-actions"><button type="button" className="button button-secondary" onClick={copyNativeIntegrationConfig} disabled={isDemo}><Link2 size={14} /> Copy app settings</button><a className="button button-secondary" href="/native-integration.md" target="_blank" rel="noreferrer">Open API guide <ExternalLink size={14} /></a></div>
+          {!integrationHouse.feedbackEnabled && <p className="native-integration-hint">Visitor feedback is off. Enable it below before testing feedback submissions.</p>}
+          <div className="feedback-install-setting"><span>Visitor feedback: <strong>{integrationHouse.feedbackEnabled ? 'On' : 'Off'}</strong></span><button type="button" className="button button-secondary" onClick={toggleManagedHouseFeedback}>{integrationHouse.feedbackEnabled ? 'Turn off' : 'Turn on'}</button></div>
+        </section>
         <div className="delete-house-section"><div><strong>Remove this house</strong><p>Delete it from your Home Beacon workspace.</p></div><button type="button" className="button button-danger" onClick={() => { setHousePendingDeletion(integrationHouse); setDeleteConfirmationName(''); setIntegrationHouse(null); }}><Trash2 size={14} /> Delete house</button></div>
       </div>
     </Modal>}

@@ -159,6 +159,22 @@ test('Android houses use a public APK/store link and keep their manage action av
   assert.match(readme, /does not require a deployed website, Vercel/);
 });
 
+test('native integration exposes the public API configuration and cross-platform endpoint guide', async () => {
+  const app = await readFile(new URL('../src/App.jsx', import.meta.url), 'utf8');
+  const guide = await readFile(new URL('../public/native-integration.md', import.meta.url), 'utf8');
+  assert.match(app, /copyNativeIntegrationConfig/);
+  assert.match(app, /supabase_url: supabaseUrl/);
+  assert.match(app, /publishable_key: supabasePublishableKey/);
+  assert.ok(app.includes('href="/native-integration.md"'));
+  assert.match(guide, /home_beacon_public_feed/);
+  assert.match(guide, /home_beacon_public_config/);
+  assert.match(guide, /home_beacon_submit_feedback/);
+  assert.match(guide, /Kotlin \/ Java/);
+  assert.match(guide, /Flutter/);
+  assert.match(guide, /React Native/);
+  assert.match(guide, /service_role/);
+});
+
 test('desktop web app is installable with branded icons and offline shell', async () => {
   const manifest = JSON.parse(await readFile(new URL('../public/manifest.webmanifest', import.meta.url), 'utf8'));
   const index = await readFile(new URL('../index.html', import.meta.url), 'utf8');

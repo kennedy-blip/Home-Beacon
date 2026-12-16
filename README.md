@@ -30,7 +30,9 @@ The client checks for announcements and maintenance state, reports its heartbeat
 
 The script URL is generated from the dashboard's current origin. Use the stable production dashboard when copying installation snippets, rather than a temporary preview URL. The `?v=2.2.0` query helps browsers pick up client updates after deployment.
 
-For an Android project, choose **Android app** and enter a public HTTPS URL that downloads the APK or opens its Play Store listing. This can point directly to an `.apk` file and does not require a deployed website, Vercel, or a separate “live site” URL. The house card displays a **Get app** link, and its top-right manage button lets you edit the link or delete the record. This only tracks and opens the Android download/listing link; native Home Beacon announcements and feedback are not available in Android apps yet.
+For an Android project, choose **Android app** and enter a public HTTPS URL that downloads the APK or opens its Play Store listing. This can point directly to an `.apk` file and does not require a deployed website, Vercel, or a separate “live site” URL. The house card displays a **Get app** link, and its top-right manage button lets you edit the link or delete the record.
+
+Home Beacon also exposes an open, language-neutral REST interface for adding announcements and feedback to native or cross-platform apps. Kotlin, Java, Flutter, React Native, and other apps can use the same public RPC endpoints; the house's **Manage** panel copies its project ID and public Supabase settings. Add the requests and your own UI to the app's source, then rebuild and publish a new APK/app release. The existing APK link only distributes your app and cannot inject native features. See [`public/native-integration.md`](public/native-integration.md) for endpoints, request shapes, security guidance, and examples.
 
 To remove any house, open its top-right manage/Connect panel and choose **Delete house**. Home Beacon asks you to type the exact house name before permanently deleting it. This also removes feedback received for that house and clears it from selected-house announcement audiences. It does not delete or modify the hosted website or APK file. If you add the house again later, enter its app link again.
 
@@ -46,7 +48,7 @@ The installed app keeps the same signed-in workspace and project features. Its o
 - GitHub sign-in through Supabase Auth and a local demo preview.
 - Beacon Harbor house map/list, health indicators, theme selection, and generic HTTP(S) project links.
 - Signal Center drafts, scheduling, previews, targeting, pause/resume, publish, and withdraw controls.
-- Provider-neutral client installation for browser-based houses, plus Android APK download/Play Store links (without native Home Beacon features).
+- Provider-neutral web client plus cross-platform native REST API for announcements and feedback; supports Android APK/Play Store links.
 - Per-house visitor feedback controls and an owner-only feedback inbox with sender/recipient labels.
 - Optional neighborhood discovery and public house announcements, with no provider credentials in the house client.
 - Public GitHub commits and deployment statuses where a configured repository exposes them.
